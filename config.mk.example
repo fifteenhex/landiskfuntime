@@ -76,7 +76,7 @@ TARWAK = /workspace/src/tarwak/build/tarwak
 #ROOTDEV_hdl   = /dev/sda3
 #ROOTDEV_usl5p = /dev/sda2
 #ROOTARGS_hdl   = rw
-#ROOTARGS_usl5p = ro rootfstype=erofs
+#ROOTARGS_usl5p = ro rootfstype=erofs rootwait
 #HOSTNAME_hdl   = landisk
 #HOSTNAME_usl5p = usl5p
 

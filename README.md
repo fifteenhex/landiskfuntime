@@ -175,7 +175,7 @@ way in is the network. Take it out for anything that is not a bench.
 
 ```
 rootdev=/dev/sda2
-rootargs=ro rootfstype=erofs
+rootargs=ro rootfstype=erofs rootwait
 ```
 
 Change it to `sda3` and the box boots the other one at the next start. That

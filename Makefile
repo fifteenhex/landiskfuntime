@@ -143,7 +143,7 @@ PART_START ?= 2048
 ROOTDEV_hdl   ?= /dev/sda3
 ROOTDEV_usl5p ?= /dev/sda2
 ROOTARGS_hdl   ?= rw
-ROOTARGS_usl5p ?= ro rootfstype=erofs
+ROOTARGS_usl5p ?= ro rootfstype=erofs rootwait
 
 # One line about rootdev in the generated file, since what it means differs:
 # on the HDL it is a partition somebody has yet to make.
@@ -286,7 +286,7 @@ $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 	  echo "# name=value per line, no quotes. Built-in defaults apply to"; \
 	  echo "# anything left out; see include/configs/landisk.h in U-Boot."; \
 	  echo "#"; \
-	  echo "# $(ENV_NOTE_$*)"; \
+	  echo "$(ENV_NOTE_$*)" | fold -s -w 68 | sed 's/^/# /;s/ *$$//'; \
 	  echo "rootdev=$(ROOTDEV_$*)"; \
 	  echo "rootargs=$(ROOTARGS_$*)"; \
 	  echo "rdargs=-- $(strip $(call RDARGS,$(HOSTNAME_$*)))"; \
