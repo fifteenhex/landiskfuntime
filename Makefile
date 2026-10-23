@@ -79,7 +79,25 @@ UBOOT_SPL   = $(O)/uboot-$(1)/spl/u-boot-spl.bin
 # into /dev/ram0 and that is the root, so no disk partition has to exist for a
 # box to boot to a shell. Which is what makes one image enough per board.
 SMOL_CPU ?= sh4
-SMOLUTILS_EROFS = $(SMOLUTILS_DIR)/sh-$(SMOL_CPU).erofs
+SMOLUTILS_TAR = $(SMOLUTILS_DIR)/sh-$(SMOL_CPU).tar
+
+# What mkfs.erofs is told, kept the same as smolutils' own EROFS_CMD so that a
+# root built here is the one that tree would have built.
+EROFS_OPTS ?= -E force-inode-compact,all-fragments,dedupe -zlz4hc
+
+# More programs for the root, as <path on the root>=<file here>. The root is
+# read only and there is no package manager, so this is the only way anything
+# gets onto a box: a bridge for the USB serial converters it hosts, a driver's
+# firmware, a program being worked on. Everything under /bin or /sbin is
+# installed executable, anything else read only.
+#
+# It goes in by appending to the tar smolutils' own build produces - tarwak
+# has already put the ownership and the capabilities in there - rather than by
+# unpacking and rebuilding the tree, which would need a privileged build to
+# keep either.
+ROOT_EXTRA ?=
+
+ROOT_EXTRA_SRCS = $(foreach p,$(ROOT_EXTRA),$(word 2,$(subst =, ,$(p))))
 
 SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
@@ -252,27 +270,56 @@ smolutils: check
 	@[ -x "$(TARWAK)" ] || { \
 		echo "no tarwak at $(TARWAK); smolutils' build needs it."; \
 		echo "set TARWAK in config.mk"; exit 1; }
-	$(SMOLUTILS_MAKE) sh-$(SMOL_CPU).erofs
+	$(SMOLUTILS_MAKE) sh-$(SMOL_CPU).tar
 
 # And a copy of it, which is the point of the rule.
 #
-# smolutils' erofs target is phony and mkfs.erofs does not produce the same
-# bytes twice, so depending on it directly would rebuild both card images on
-# every run - seventy megabytes for no change. What does not move unless
-# something was actually recompiled is the binaries, so that is what this
-# asks about. The sub-make still runs every time: it is the only thing that
-# knows when one of them needs rebuilding.
-$(O)/rootfs.erofs $(O)/initrd.gz: smolutils | $(O)
+# smolutils' tar target is phony: it re-runs tarwak whether or not anything
+# changed, and a tar records an mtime per member, so two archives of identical
+# files differ in the first header. Depending on it directly would rebuild the
+# root and both card images on every run - seventy megabytes for no change.
+# What does not move unless something was actually recompiled is the binaries,
+# which is what this asks about. The sub-make still runs every time, because it
+# is the only thing that knows when one of them needs rebuilding.
+$(O)/rootfs.tar: smolutils | $(O)
 	@if [ ! -f $@ ] || [ -n "$$(find $(SMOLUTILS_DIR) -maxdepth 1 \
 		\( -name '*.$(SMOL_CPU).elf' -o -name 'rootfs.tarwak.json' \) \
 		-newer $@ -print -quit)" ]; then \
-		printf '  root:    %s from %s\n' $@ $(SMOLUTILS_EROFS); \
-		case $@ in \
-		*.gz) gzip -9c $(SMOLUTILS_EROFS) > $@;; \
-		*)    cp $(SMOLUTILS_EROFS) $@;; \
-		esac; \
-		printf '           %s bytes\n' "$$(stat -c %s $@)"; \
+		printf '  root:    %s from %s\n' $@ $(SMOLUTILS_TAR); \
+		cp $(SMOLUTILS_TAR) $@; \
 	fi
+
+# The root itself: smolutils' tar with ROOT_EXTRA appended, made into an erofs.
+# tar --append rather than unpack-and-rebuild so that what tarwak recorded -
+# ownership, modes, the security.capability xattr ping needs - survives a build
+# by an ordinary user. -P because the members are absolute ("/bin/ls").
+$(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_EXTRA_SRCS) $(CONFIG_MK) | $(O)
+	$(Q)rm -rf $(O)/rootstage
+	$(Q)mkdir -p $(O)/rootstage
+	@for pair in $(ROOT_EXTRA); do \
+		dest=$${pair%%=*}; src=$${pair#*=}; \
+		[ -r "$$src" ] || { echo "cannot read $$src (for $$dest)"; exit 1; }; \
+		case "$$dest" in \
+		/bin/*|/sbin/*|bin/*|sbin/*) mode=0555;; \
+		*) mode=0444;; \
+		esac; \
+		install -D -m $$mode "$$src" "$(O)/rootstage/$${dest#/}" || exit 1; \
+		echo "  root:    /$${dest#/} from $$src"; \
+	done
+	$(Q)cp $(O)/rootfs.tar $@.tar
+	$(Q)if [ -n "$(strip $(ROOT_EXTRA))" ]; then \
+		(cd $(O)/rootstage && find . -type f -printf '%P\n') | \
+		tar -P --append -f $(abspath $@).tar -C $(O)/rootstage \
+			--owner=root --group=root --transform 's|^|/|' -T -; \
+	fi
+	$(Q)mkfs.erofs $(EROFS_OPTS) --tar $@ $@.tar >/dev/null
+	$(Q)rm -f $@.tar
+	@echo "  root:    $@, $$(stat -c %s $@) bytes"
+
+# The HDL boots this as a classic initrd instead, unpacked into /dev/ram0.
+$(O)/initrd.gz: $(O)/rootfs.erofs
+	$(Q)gzip -9c $< > $@
+	@echo "  initrd:  $@, $$(stat -c %s $@) bytes"
 
 # ------------------------------------------------------------ environment
 # One file per board. Comments and all: it is read by a person as often as by

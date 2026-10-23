@@ -37,7 +37,9 @@ Three trees, by default checkouts beside this one:
   the defconfig has both the PCI IDE controller and the CF window in it.
 * **`../smolutils`** - the root filesystem, built here rather than taken as a
   file somebody made earlier. Its build also wants `../nolibc-extensions` and
-  `../tarwak`.
+  `../tarwak`. Anything else that should be in the root goes in `ROOT_EXTRA`:
+  the root is read only and there is no package manager, so that list is the
+  only way a program gets onto a box.
 
 `make fetch` will clone or update the three for you; a tree that is already
 there is fetched but never moved, since it may have your work in it.
@@ -168,6 +170,28 @@ smolsh / >
 `smolinit.securetty` is set for the serial console in the generated
 `u-boot.env`, which is what gets you a root shell on a box whose only other
 way in is the network. Take it out for anything that is not a bench.
+
+### Updating a USL-5P in place
+
+Which is what the two root partitions are for, and it is three steps from the
+box's own shell:
+
+```
+su                                          # the serial console is a securetty
+tftp -g -r rootfs.erofs -l /dev/sda3 <server>   # the root that is NOT running
+mkdir /tmp/m ; mount -t vfat /dev/sda1 /tmp/m
+tftp -g -r u-boot.env -l /tmp/m/u-boot.env <server>   # with rootdev=/dev/sda3
+umount /tmp/m ; reboot
+```
+
+`tftp` writes straight to the partition because it opens its local file with
+`O_TRUNC`, which a block device ignores - so there is no need for `dd`, which
+smolutils does not have. If the new root does not come up, put the old
+`u-boot.env` back.
+
+Two things to know: the root is read only, so mount points have to be under
+`/tmp`, and `su` takes a moment - a privileged command issued in the same
+breath can still run in the unprivileged shell.
 
 ### Switching a USL-5P to its other root
 

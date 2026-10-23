@@ -84,6 +84,20 @@ TARWAK = /workspace/src/tarwak/build/tarwak
 # kernel inherits it so one terminal sees the whole boot.
 #CONSOLE = ttySC1,9600
 
+# More programs for the root, as <path on the root>=<file here>. The root is
+# read only and there is no package manager, so this is how anything gets onto
+# a box. Everything under /bin or /sbin goes in executable.
+#
+# serial2mqtt is the one that matters on the USL-5P: the box hosts the USB
+# serial converters for the other targets, and that is what puts one on the
+# message bus. Build it out of smolmqtt for sh4:
+#
+#   make -C ../smolmqtt SMOL_ARCH=sh4 NOPIE=1 CROSS_COMPILE=$(CROSS_COMPILE) \
+#        NOLIBCDIR=$(NOLIBCDIR) NOLIBCEXTDIR=$(NOLIBCEXTDIR) \
+#        UAPIDIR=$(UAPIDIR) SMOLUTILSDIR=$(SMOLUTILS_DIR) serial2mqtt.sh4.elf
+#
+#ROOT_EXTRA = /bin/serial2mqtt=../smolmqtt/serial2mqtt.sh4.elf
+
 # More files for the boot partition, as <path on the card>=<file here>. There
 # is no package manager and the root is an initrd in RAM, so this is where a
 # module, a second kernel or anything U-Boot should load by name goes.
