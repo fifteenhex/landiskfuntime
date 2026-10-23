@@ -1,0 +1,370 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# landiskfuntime: bootable disk images for the I-O DATA LANDISK boxes, built
+# from mainline-ish U-Boot, a mainline-ish kernel and smolutils. Two boards,
+# one image each:
+#
+#   hdl     the HDL series (SH7751R, disk on an Artop IDE controller on PCI).
+#           The image is the front of a disk: SPL, then a 64 MiB boot
+#           partition. Whatever the disk holds behind that is yours.
+#   usl5p   the USL-5P (same board, no PCI IDE; it boots from the
+#           CompactFlash socket on area 5). The image is sized to the card,
+#           so it has to be told how big the card is.
+#
+# Both boot the same way and to the same place: ROM -> SPL -> U-Boot -> kernel
+# with an erofs initrd, up to a shell on the serial console. See README.md.
+#
+# Copy config.mk.example to config.mk and point it at your trees first;
+# `make world` then builds everything, and `make` on its own assembles the
+# images out of what is already built.
+
+-include config.mk
+
+O ?= out
+J ?= $(shell nproc)
+
+BOARDS = hdl usl5p
+
+# A change to config.mk changes what goes into an image - which kernel, which
+# root, what the environment says - without changing any file in it, so the
+# images have to depend on it. Same for this Makefile, which is where the
+# defaults live.
+CONFIG_MK = $(wildcard config.mk) Makefile
+
+# ---------------------------------------------------------------- toolchain
+# Any sh4 cross compiler that can build the kernel and link nolibc static
+# binaries. The kernel is built for SH-4 and runs on both boards.
+CROSS_COMPILE ?=
+
+# ------------------------------------------------------------------- pieces
+# Checkouts, by default beside this one, which is how the smol* projects find
+# each other: nothing is installed anywhere and there is no pkg-config, just
+# paths. `make fetch` can clone them for you.
+UBOOT_SRC     ?= ../u-boot
+KERNEL_SRC    ?= ../linux
+SMOLUTILS_DIR ?= ../smolutils
+
+# smolutils' build wants these; the kernel tree has both if nothing else does.
+UAPIDIR      ?= $(KERNEL_OUT)/uapi/include
+NOLIBCDIR    ?= $(KERNEL_SRC)/tools/include/nolibc
+NOLIBCEXTDIR ?= ../nolibc-extensions
+# tarwak lays the rootfs out; smolutils' build errors without it.
+TARWAK       ?= ../tarwak/build/tarwak
+
+# ------------------------------------------------------------------- kernel
+# One kernel for both boards: the LANDISK is a legacy SH board, so there is no
+# device tree to match to a model, and the CF window and the PCI IDE
+# controller are both in landisk_defconfig. Built out of tree by default, so
+# building here leaves KERNEL_SRC's own .config and objects alone.
+KDEFCONFIG ?= landisk_defconfig
+KERNEL_OUT ?= $(abspath $(O))/kernel
+ZIMAGE     ?= $(KERNEL_OUT)/arch/sh/boot/zImage
+
+KERNEL_MAKE = $(MAKE) -C $(KERNEL_SRC) ARCH=sh O=$(KERNEL_OUT) \
+	CROSS_COMPILE=$(CROSS_COMPILE)
+
+# ------------------------------------------------------------------- U-Boot
+# Per board, because the two differ in where the disk is: the defconfigs carry
+# the ATA window (base, stride, register offsets) and the USL-5P's devicetree
+# with the CF node in it. Out of tree, one directory per board.
+UBOOT_DEFCONFIG_hdl   ?= landisk_defconfig
+UBOOT_DEFCONFIG_usl5p ?= landisk_usl5p_defconfig
+
+uboot_out  = $(abspath $(O))/uboot-$(1)
+UBOOT_IMG   = $(O)/uboot-$(1)/u-boot.img
+UBOOT_SPL   = $(O)/uboot-$(1)/spl/u-boot-spl.bin
+
+# ------------------------------------------------------------------- smolutils
+# The root, as an erofs the kernel takes as a classic initrd: it is unpacked
+# into /dev/ram0 and that is the root, so no disk partition has to exist for a
+# box to boot to a shell. Which is what makes one image enough per board.
+SMOL_CPU ?= sh4
+SMOLUTILS_EROFS = $(SMOLUTILS_DIR)/sh-$(SMOL_CPU).erofs
+
+SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
+	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
+	NOLIBCDIR=$(abspath $(NOLIBCDIR)) NOLIBCEXTDIR=$(abspath $(NOLIBCEXTDIR)) \
+	TARWAK=$(abspath $(TARWAK))
+
+# ------------------------------------------------------------------- layout
+# The USL-5P's image is written to a CompactFlash card and must end exactly at
+# its last sector, so the partition is sized from the card rather than the
+# other way round. `blockdev --getsize64 /dev/sdX` divided by 512, or
+# `blockdev --getsz`. The default is the 64 MB card a stock USL-5P ships with.
+CARD_SECTORS_usl5p ?= 125184
+
+# The HDL's image is the front of a hard disk and says nothing about the rest
+# of it, so here it is the partition that is sized and the image ends with it.
+PART_MB_hdl ?= 64
+
+CARD_ARGS_hdl   ?= --part-sectors $(shell echo $$(( $(PART_MB_hdl) * 2048 )))
+CARD_ARGS_usl5p ?= --card-sectors $(CARD_SECTORS_usl5p)
+
+# Partition 1 may not start below LBA 128 - that is inside the sectors the
+# SPL's boot stub reads. 2048 is the modern default and leaves room to spare.
+PART_START ?= 2048
+
+# ------------------------------------------------- what the environment says
+# U-Boot reads /u-boot.env off the boot partition at every start, so these are
+# per card rather than compiled in. root= only matters for a box booted off a
+# disk partition - the images here boot the initrd and never use it - but it is
+# what the built-in `bootz` path would use, so each board gets the one that
+# matches how its disk is laid out.
+ROOTDEV_hdl   ?= /dev/sda3
+ROOTDEV_usl5p ?= /dev/sda1
+HOSTNAME_hdl   ?= landisk
+HOSTNAME_usl5p ?= usl5p
+
+# The console both the ROM and U-Boot use. 9600 is not a choice: it is what the
+# ROM talks at, and the kernel inherits it so that one terminal sees the whole
+# boot.
+CONSOLE ?= ttySC1,9600
+CONSOLE_DEV = /dev/$(firstword $(subst $(comma), ,$(CONSOLE)))
+comma = ,
+
+# smolinit arguments, after the "--" the kernel command line needs. securetty
+# makes the serial console a secure one, which is what gets you a root shell on
+# a box with no other way in; drop it for anything that is not a bench.
+RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
+	  smolinit.dhcpif=eth0 smolinit.securetty=$(CONSOLE_DEV)
+
+# More files for the boot partition, as <path on the card>=<file here>. Kernel
+# modules, a second kernel to fall back on, anything U-Boot should be able to
+# load by name.
+BOOT_EXTRA ?=
+
+# ---------------------------------------------------------------- the targets
+.PHONY: all cards world $(BOARDS) kernel uboot \
+	smolutils check fetch clean help
+
+all: cards
+
+cards: $(foreach b,$(BOARDS),$(O)/$(b).img)
+
+hdl:   $(O)/hdl.img
+usl5p: $(O)/usl5p.img
+
+# Everything, in the order the pieces need. Recursive rather than a list of
+# prerequisites so that -j does not start a kernel build and a U-Boot build in
+# the same tree at the same time.
+world:
+	$(MAKE) kernel
+	$(MAKE) uboot
+	$(MAKE) cards
+
+# --------------------------------------------------------------------- deps
+REQUIRED = CROSS_COMPILE UBOOT_SRC KERNEL_SRC SMOLUTILS_DIR
+MISSING := $(strip $(foreach v,$(REQUIRED),$(if $($(v)),,$(v))))
+
+check:
+	@if [ -n "$(MISSING)" ]; then \
+		echo "landiskfuntime: not configured; missing: $(MISSING)"; \
+		echo "copy config.mk.example to config.mk and fill it in"; \
+		exit 1; fi
+	@for d in $(UBOOT_SRC) $(KERNEL_SRC) $(SMOLUTILS_DIR); do \
+		[ -d "$$d" ] || { echo "landiskfuntime: no checkout at $$d"; \
+			echo "(set it in config.mk, or try 'make fetch')"; exit 1; }; done
+	@command -v $(CROSS_COMPILE)gcc >/dev/null || { \
+		echo "landiskfuntime: no $(CROSS_COMPILE)gcc on PATH"; exit 1; }
+	@for t in mke2fs e2fsck debugfs mkfs.erofs; do \
+		command -v $$t >/dev/null || PATH=$$PATH:/sbin:/usr/sbin command -v $$t >/dev/null || { \
+			echo "landiskfuntime: $$t is not installed"; exit 1; }; done
+	@echo "  ok:      toolchain $(CROSS_COMPILE)gcc, trees and host tools are there"
+
+# ------------------------------------------------------------------- kernel
+kernel: check
+	$(KERNEL_MAKE) $(KDEFCONFIG)
+	$(KERNEL_MAKE) -j$(J) zImage
+	$(KERNEL_MAKE) INSTALL_HDR_PATH=$(KERNEL_OUT)/uapi headers_install
+	@echo "  kernel:  $(ZIMAGE), $$(stat -c %s $(ZIMAGE)) bytes"
+
+# ------------------------------------------------------------------- U-Boot
+# Phony on purpose: the only way to know whether U-Boot needs rebuilding is to
+# ask its own make, which is cheap when nothing changed. The image rules below
+# depend on the files it leaves behind, not on this.
+uboot: $(addprefix uboot-,$(BOARDS))
+
+# An explicit rule per board rather than a uboot-% pattern: make does not
+# apply pattern rules to phony targets, so a pattern here would silently
+# decide there was nothing to be done.
+define uboot_rule
+.PHONY: uboot-$(1)
+uboot-$(1): check
+	$$(MAKE) -C $$(UBOOT_SRC) O=$$(call uboot_out,$(1)) \
+		CROSS_COMPILE=$$(CROSS_COMPILE) $$(UBOOT_DEFCONFIG_$(1))
+	$$(MAKE) -C $$(UBOOT_SRC) O=$$(call uboot_out,$(1)) \
+		CROSS_COMPILE=$$(CROSS_COMPILE) -j$$(J)
+	@# The SPL is the one piece of this that cannot be checked on the board:
+	@# sector 0 of it is what the ROM jumps to, and without the stub's
+	@# signature there the ROM loads it and returns to its own prompt.
+	@dd if=$$(call uboot_out,$(1))/spl/u-boot-spl.bin bs=512 count=1 \
+		status=none | tail -c 2 | od -An -tx1 | grep -q '55 aa' || { \
+		echo "ERROR: $(1)'s u-boot-spl.bin has no 0x55aa at the end of"; \
+		echo "       sector 0 - the LANDISK boot stub is not linked in,"; \
+		echo "       and the ROM would not boot it."; \
+		exit 1; }
+	@echo "  uboot:   $$(call uboot_out,$(1))/u-boot.img from $$(UBOOT_DEFCONFIG_$(1))"
+endef
+$(foreach b,$(BOARDS),$(eval $(call uboot_rule,$(b))))
+
+# --------------------------------------------------------------- smolutils
+smolutils: check
+	@[ -x "$(TARWAK)" ] || { \
+		echo "no tarwak at $(TARWAK); smolutils' build needs it."; \
+		echo "set TARWAK in config.mk"; exit 1; }
+	$(SMOLUTILS_MAKE) sh-$(SMOL_CPU).erofs
+
+# And a copy of it, which is the point of the rule.
+#
+# smolutils' erofs target is phony and mkfs.erofs does not produce the same
+# bytes twice, so depending on it directly would rebuild both card images on
+# every run - seventy megabytes for no change. What does not move unless
+# something was actually recompiled is the binaries, so that is what this
+# asks about. The sub-make still runs every time: it is the only thing that
+# knows when one of them needs rebuilding.
+$(O)/initrd.gz: smolutils | $(O)
+	@if [ ! -f $@ ] || [ -n "$$(find $(SMOLUTILS_DIR) -maxdepth 1 \
+		\( -name '*.$(SMOL_CPU).elf' -o -name 'rootfs.tarwak.json' \) \
+		-newer $@ -print -quit)" ]; then \
+		printf '  initrd:  %s from %s\n' $@ $(SMOLUTILS_EROFS); \
+		gzip -9c $(SMOLUTILS_EROFS) > $@; \
+		printf '           %s bytes\n' "$$(stat -c %s $@)"; \
+	fi
+
+# ------------------------------------------------------------ environment
+# One file per board. Comments and all: it is read by a person as often as by
+# U-Boot, and a card whose environment explains itself is a card somebody else
+# can change.
+$(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
+	@printf '  env:     %s\n' $@
+	@{ \
+	  echo "# U-Boot environment for the LANDISK $*, imported from"; \
+	  echo "# /u-boot.env on the boot partition at every start. One"; \
+	  echo "# name=value per line, no quotes. Built-in defaults apply to"; \
+	  echo "# anything left out; see include/configs/landisk.h in U-Boot."; \
+	  echo "rootdev=$(ROOTDEV_$*)"; \
+	  echo "rdargs=-- $(strip $(call RDARGS,$(HOSTNAME_$*)))"; \
+	  echo "#console=$(CONSOLE)"; \
+	  echo "#kernel=/boot/zImage"; \
+	  echo "#ramdisk=/boot/initrd.gz"; \
+	  echo "#othbootargs="; \
+	  echo "#bootdelay=2"; \
+	} > $@
+
+# make keeps these around rather than deleting them as an intermediate: the
+# environment on a card is a thing to read, and a card whose environment can
+# only be seen by mounting it is a card nobody will look at.
+.PRECIOUS: $(O)/u-boot-%.env
+
+# ------------------------------------------------------------------- images
+# One rule for both boards: the difference between them is the U-Boot that
+# goes on, how the image is sized, and what the environment says.
+$(O)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
+		$(O)/uboot-%/spl/u-boot-spl.bin $(O)/u-boot-%.env \
+		$(ZIMAGE) $(O)/initrd.gz $(CONFIG_MK) | $(O)
+	python3 tools/mkcard.py -o $@ \
+		--spl $(O)/uboot-$*/spl/u-boot-spl.bin \
+		--uboot $(O)/uboot-$*/u-boot.img \
+		--part-start $(PART_START) $(CARD_ARGS_$*) \
+		u-boot.env=$(O)/u-boot-$*.env \
+		boot/zImage=$(ZIMAGE) \
+		boot/initrd.gz=$(O)/initrd.gz \
+		$(BOOT_EXTRA)
+	@echo
+	@echo "Write it with, for example:"
+	@echo "  dd if=$@ of=/dev/sdX bs=1M conv=fsync status=progress"
+	@echo "and read 'Using it' in README.md."
+
+# U-Boot's own make leaves these; `make uboot` is what runs it. If they are
+# missing, say so rather than letting make complain about a missing rule.
+$(O)/uboot-%/u-boot.img $(O)/uboot-%/spl/u-boot-spl.bin:
+	@echo "$@ is not built yet - run 'make uboot-$*' (or 'make world')"
+	@exit 1
+
+# The kernel, same.
+$(ZIMAGE):
+	@echo "$@ is not built yet - run 'make kernel' (or 'make world')"
+	@exit 1
+
+# -------------------------------------------------------------------- fetch
+# Clone or update the three trees this builds from. The default remotes are
+# the local bare repositories on this machine; point them somewhere else in
+# config.mk, which is also where to put a branch other than master.
+UBOOT_REPO     ?= /workspace/git/u-boot.git
+UBOOT_REF      ?= master
+KERNEL_REPO    ?= /workspace/git/linux.git
+KERNEL_REF     ?= master
+SMOLUTILS_REPO ?= /workspace/git/smolutils.git
+SMOLUTILS_REF  ?= master
+
+# A kernel clone is gigabytes; --reference shares the objects with a clone that
+# is already on the machine, if LINUX_REFERENCE points at one.
+LINUX_REFERENCE ?=
+
+# A tree that is already here is fetched but not moved: it may have somebody's
+# work in it, and this is a build system, not a checkout manager. It says what
+# the tree is on so a surprise is visible.
+define fetch_one
+	@if [ -d "$(1)/.git" ]; then \
+		echo "  fetch:   $(1) <- $(2) $(3)"; \
+		git -C "$(1)" fetch -q "$(2)" "$(3)" || exit 1; \
+		echo "           tree is on $$$$(git -C "$(1)" describe --all --dirty --always); FETCH_HEAD is $$$$(git -C "$(1)" rev-parse --short FETCH_HEAD)"; \
+		echo "           checkout left alone; 'git -C $(1) checkout $(3)' to move it"; \
+	else \
+		echo "  clone:   $(2) $(3) -> $(1)"; \
+		git clone $(4) --branch "$(3)" "$(2)" "$(1)"; \
+	fi
+
+endef
+
+fetch:
+	$(call fetch_one,$(UBOOT_SRC),$(UBOOT_REPO),$(UBOOT_REF),)
+	$(call fetch_one,$(KERNEL_SRC),$(KERNEL_REPO),$(KERNEL_REF),$(if $(LINUX_REFERENCE),--reference $(LINUX_REFERENCE),))
+	$(call fetch_one,$(SMOLUTILS_DIR),$(SMOLUTILS_REPO),$(SMOLUTILS_REF),)
+
+# --------------------------------------------------------------------- qemu
+# A smoke test for an image without a board: QEMU's r2d is a different machine
+# with the same CPU, and the fake ROM in landisk/qemu-ipl answers the trapa
+# #0x3f services the SPL uses, so ROM -> SPL -> ext4 -> U-Boot proper can be
+# run here. It stops being useful after that: the r2d's IDE registers are
+# nowhere near the LANDISK's, so U-Boot proper finds no disk and the kernel on
+# the image is never loaded.
+QEMU        ?= qemu-system-sh4
+FAKEIPL_BIN ?=
+
+qemu-%: $(O)/%.img
+	@[ -n "$(FAKEIPL_BIN)" ] || { \
+		echo "set FAKEIPL_BIN to the fake IPL (landisk/qemu-ipl/fakeipl.bin)"; \
+		exit 1; }
+	@truncate -s 16M $(O)/fakeipl-flash.img
+	@dd if=$(FAKEIPL_BIN) of=$(O)/fakeipl-flash.img conv=notrunc status=none
+	@echo "  qemu:    $*; expect ROM -> SPL -> U-Boot prompt. ctrl-a x to quit."
+	$(QEMU) -M r2d -nographic \
+		-drive if=pflash,format=raw,file=$(O)/fakeipl-flash.img \
+		-drive if=ide,format=raw,file=$(O)/$*.img,snapshot=on \
+		-netdev user,id=n0 -device rtl8139,netdev=n0,romfile= \
+		-serial null -serial mon:stdio -monitor none
+
+$(O):
+	mkdir -p $(O)
+
+clean:
+	rm -rf $(O)
+
+help:
+	@echo "make world      build the kernel, both U-Boots, and both images"
+	@echo "make            assemble $(O)/hdl.img and $(O)/usl5p.img from what"
+	@echo "                is already built (default)"
+	@echo "make hdl        just the HDL image"
+	@echo "make usl5p      just the USL-5P image (CARD_SECTORS_usl5p=$(CARD_SECTORS_usl5p))"
+	@echo "make kernel     build the kernel and install its UAPI headers"
+	@echo "make uboot      build U-Boot for both boards"
+	@echo "make smolutils  build the root filesystem"
+	@echo "make fetch      clone or update the trees in UBOOT_SRC, KERNEL_SRC,"
+	@echo "                SMOLUTILS_DIR"
+	@echo "make qemu-hdl   boot an image under QEMU as far as the U-Boot"
+	@echo "make qemu-usl5p prompt, with no board (needs FAKEIPL_BIN)"
+	@echo "make check      check the configuration before building anything"
+	@echo "make clean      remove $(O)"
+	@echo
+	@echo "configuration comes from config.mk; see config.mk.example"

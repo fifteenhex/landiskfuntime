@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Build both LANDISK images: the HDL's, which goes on the front of a hard disk,
+# and the USL-5P's, which is a whole CompactFlash card.
+#
+# What that takes is a kernel, a U-Boot per board, and a root filesystem, each
+# of which lives in its own repository. The Makefile expects them side by side
+# (../u-boot, ../linux, ../smolutils, ...) and actions/checkout cannot put a
+# repository outside the workspace, so everything is checked out next to this
+# tree under it and nothing has to be told where anything is beyond
+# ci/config.mk.
+#
+# The kernel is built once, in its own job: it is by far the slowest step, both
+# images carry the same one, and it is also what smolutils is compiled against
+# (UAPI headers and nolibc), so everything downstream waits on it anyway. It is
+# cached by its commit, so a run that changes nothing in the kernel does not
+# build it again.
+#
+# Repositories that are not public: put a token with read access in the
+# SMOL_CI_TOKEN secret and every checkout below picks it up. Without it they
+# fall back to the run's own token, which can only see this repository.
+
+name: cards
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Where the pieces come from, and which branch of each. One place to change.
+  KERNEL_REPO: fifteenhex/linux
+  KERNEL_REF: landisk
+  UBOOT_REPO: fifteenhex/u-boot
+  UBOOT_REF: landisk
+
+  # One kernel serves both boards: the LANDISK is a legacy SH board with no
+  # devicetree to match a model to, and this defconfig has both the PCI IDE
+  # controller the HDL boots from and the CF window the USL-5P does.
+  KDEFCONFIG: landisk_defconfig
+
+  # Debian's sh4 cross compiler
+  CROSS: sh4-linux-gnu-
+
+jobs:
+  # ------------------------------------------------------------------ kernel
+  # zImage, the UAPI headers and nolibc. Everything else needs some part of
+  # this, so it goes first and once.
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ env.KERNEL_REF }}
+          token: ${{ secrets.SMOL_CI_TOKEN || github.token }}
+          path: linux
+          fetch-depth: 1
+
+      - name: Which commit this is
+        id: rev
+        working-directory: linux
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache what the build leaves behind
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: kernel
+          key: kernel-${{ steps.rev.outputs.sha }}-${{ env.KDEFCONFIG }}
+
+      - name: Tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-sh4-linux-gnu bc bison flex libssl-dev
+
+      - name: Build it
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: linux
+        run: |
+          set -eux
+          make ARCH=sh CROSS_COMPILE="$CROSS" "$KDEFCONFIG"
+          make ARCH=sh CROSS_COMPILE="$CROSS" -j"$(nproc)" zImage
+          make ARCH=sh INSTALL_HDR_PATH="$GITHUB_WORKSPACE/kernel/uapi" \
+            headers_install
+
+      - name: Keep only the parts anything else needs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eux
+          mkdir -p kernel
+          cp linux/arch/sh/boot/zImage kernel/zImage
+          # nolibc is part of the kernel's tools, not of the build, so it is
+          # copied rather than installed
+          cp -r linux/tools/include/nolibc kernel/nolibc
+          du -sh kernel
+
+      - name: Hand it to the card job
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: kernel
+          retention-days: 7
+
+  # ------------------------------------------------------------------- cards
+  # out/hdl.img and out/usl5p.img. The two differ only in the U-Boot on them
+  # and how the image is sized, so one job builds both.
+  cards:
+    runs-on: ubuntu-latest
+    needs: kernel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: landiskfuntime
+
+      - name: Check out U-Boot
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UBOOT_REPO }}
+          ref: ${{ env.UBOOT_REF }}
+          token: ${{ secrets.SMOL_CI_TOKEN || github.token }}
+          path: u-boot
+          fetch-depth: 1
+
+      # The root filesystem, and the two things its build needs: nolibc's
+      # extensions, which every smol* program is compiled against, and tarwak,
+      # which lays the rootfs out from a JSON description.
+      - uses: actions/checkout@v4
+        with: { repository: "fifteenhex/smolutils", token: "${{ secrets.SMOL_CI_TOKEN || github.token }}", path: smolutils, fetch-depth: 1 }
+      - uses: actions/checkout@v4
+        with: { repository: "fifteenhex/nolibc-extensions", token: "${{ secrets.SMOL_CI_TOKEN || github.token }}", path: nolibc-extensions, fetch-depth: 1 }
+      - uses: actions/checkout@v4
+        with: { repository: "fifteenhex/tarwak", token: "${{ secrets.SMOL_CI_TOKEN || github.token }}", path: tarwak, fetch-depth: 1 }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: kernel
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-sh4-linux-gnu bc bison flex libssl-dev \
+            device-tree-compiler python3-dev python3-setuptools swig \
+            uuid-dev erofs-utils e2fsprogs meson ninja-build
+
+      # tarwak is a host tool, so it is built with the runner's own compiler.
+      - name: Build tarwak
+        working-directory: tarwak
+        run: |
+          set -eux
+          meson setup build
+          ninja -C build
+
+      - name: Configure
+        run: cp landiskfuntime/ci/config.mk landiskfuntime/config.mk
+
+      - name: Check the configuration
+        working-directory: landiskfuntime
+        run: make check
+
+      # Per board, because the two defconfigs differ in where the disk is. The
+      # target also refuses to finish if the SPL it produced has no 0x55aa at
+      # the end of its sector 0: that sector is what the ROM jumps to, and
+      # without the boot stub in it the box would not start at all.
+      - name: Build U-Boot for both boards
+        working-directory: landiskfuntime
+        run: make uboot
+
+      - name: Build the images
+        working-directory: landiskfuntime
+        run: make cards
+
+      # mkcard.py has already read each image back and checked it - sector 0
+      # against the SPL it came from, the partition entry, e2fsck, and every
+      # file against its source. This is the layout as a human-readable line,
+      # which is what a diff between two runs shows up in.
+      - name: What came out
+        working-directory: landiskfuntime
+        run: |
+          set -eux
+          ls -l out/hdl.img out/usl5p.img
+          PATH=$PATH:/sbin:/usr/sbin fdisk -l out/hdl.img out/usl5p.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hdl.img
+          path: landiskfuntime/out/hdl.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usl5p.img
+          path: landiskfuntime/out/usl5p.img
