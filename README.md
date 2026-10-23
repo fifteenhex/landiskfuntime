@@ -35,6 +35,11 @@ Three trees, by default checkouts beside this one:
 * **`../linux`** - with `landisk_defconfig`. One kernel serves both boards:
   the LANDISK is a legacy SH board with no devicetree to match a model to, and
   the defconfig has both the PCI IDE controller and the CF window in it.
+* **`../smolwebui`** and **`../smolbus`** - the box's web interface and the
+  message bus under it. `make smolwebui` builds both for sh4 and the root
+  takes the tarwak tarballs their builds produce, whole: they already have
+  the paths and the modes right, so there is nothing to restage. Set
+  `SMOLWEBUI_DIR` empty for a card without them.
 * **`../smolutils`** - the root filesystem, built here rather than taken as a
   file somebody made earlier. Its build also wants `../nolibc-extensions` and
   `../tarwak`. Anything else that should be in the root goes in `ROOT_EXTRA`:
@@ -243,6 +248,23 @@ reserved memory" - so load to `0x8e900000`.
   128 KiB and a 64 KiB pool dies with `alloc space exhausted`.
   `landisk_usl5p_defconfig` asks for 0x40000; the measured high water mark is
   0x21e90.
+
+## Starting things on the box
+
+The root is read only and smolsh has no `&`, so nothing starts a background
+program except init - or `keeper`, which is in the root and does exactly
+that:
+
+```
+su
+keeper /bin/smolbus_broker
+keeper /bin/smolwebui_server                       # port 8080
+keeper /bin/serial2mqtt -b 9600 -m ascii /dev/ttyUSB0 <broker> <topic>
+```
+
+`smolinit.minion=` on the kernel command line would be the way to have them
+start at boot, but U-Boot's parser eats the quotes a minion with arguments
+needs, so that does not work from `u-boot.env` yet.
 
 ## Where things are
 

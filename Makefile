@@ -23,6 +23,13 @@
 O ?= out
 J ?= $(shell nproc)
 
+# V=1 to see the commands rather than one line per thing built.
+ifeq ($(V),1)
+Q =
+else
+Q = @
+endif
+
 BOARDS = hdl usl5p
 
 # A change to config.mk changes what goes into an image - which kernel, which
@@ -103,6 +110,56 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
 	NOLIBCDIR=$(abspath $(NOLIBCDIR)) NOLIBCEXTDIR=$(abspath $(NOLIBCEXTDIR)) \
 	TARWAK=$(abspath $(TARWAK))
+
+# ---------------------------------------------------------------- smolwebui
+# A web interface for the box, and the bus it talks over. smolbus_broker
+# carries the messages, smolwebui_server serves the page and talks HTTP to a
+# browser, and any program that wants a page registers its widgets with the
+# broker - which on this box means whatever ends up driving the USB serial
+# converters it hosts.
+#
+# Both come from checkouts beside this one and go into the root as the tarwak
+# tarballs their own builds produce, so the paths and modes are theirs rather
+# than something guessed here. Set SMOLWEBUI_DIR empty for a card without it.
+SMOLWEBUI_DIR ?= ../smolwebui
+SMOLBUS_DIR   ?= ../smolbus
+
+# How every smol* project here is built: one arch, one toolchain, and paths to
+# the siblings. NOPIE because upstream nolibc cannot self-relocate yet.
+SMOL_MAKE = $(MAKE) SMOL_ARCH=$(SMOL_CPU) NOPIE=1 \
+	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
+	NOLIBCDIR=$(abspath $(NOLIBCDIR)) \
+	NOLIBCEXTDIR=$(abspath $(NOLIBCEXTDIR)) \
+	SMOLUTILSDIR=$(abspath $(SMOLUTILS_DIR)) TARWAK=$(abspath $(TARWAK))
+
+ifneq ($(strip $(SMOLWEBUI_DIR)),)
+ROOT_TARS += $(O)/smolbus.$(SMOL_CPU).tar $(O)/smolwebui.$(SMOL_CPU).tar
+endif
+
+.PHONY: smolwebui
+smolwebui: check
+	@[ -d "$(SMOLBUS_DIR)" ] || { \
+		echo "no smolbus checkout at $(SMOLBUS_DIR); it carries the"; \
+		echo "messages between the server and the programs with pages."; \
+		exit 1; }
+	$(SMOL_MAKE) -C $(SMOLBUS_DIR) smolbus.$(SMOL_CPU).tar
+	$(SMOL_MAKE) -C $(SMOLWEBUI_DIR) \
+		SMOLBUSDIR=$(abspath $(SMOLBUS_DIR)) smolwebui.$(SMOL_CPU).tar
+
+# A copy of each tarball, for the same reason the root's own copy exists: both
+# targets are phony and re-tar every time, and a tar records an mtime per
+# member, so depending on them directly would rebuild the root and both images
+# on every run. Restage only when a binary is actually newer.
+define smol_tar_rule
+$(O)/$(1).$(SMOL_CPU).tar: smolwebui | $(O)
+	@if [ ! -f $$@ ] || [ -n "$$$$(find $(2) -maxdepth 1 \
+		-name '*.$(SMOL_CPU).elf' -newer $$@ -print -quit)" ]; then \
+		printf '  root:    %s from %s\n' $$@ $(2)/$(1).$(SMOL_CPU).tar; \
+		cp $(2)/$(1).$(SMOL_CPU).tar $$@; \
+	fi
+endef
+$(eval $(call smol_tar_rule,smolbus,$(SMOLBUS_DIR)))
+$(eval $(call smol_tar_rule,smolwebui,$(SMOLWEBUI_DIR)))
 
 # ------------------------------------------------------------------- layout
 # What the partition table says, per board, as --part <type>,<size>[,<source>]
@@ -293,7 +350,8 @@ $(O)/rootfs.tar: smolutils | $(O)
 # tar --append rather than unpack-and-rebuild so that what tarwak recorded -
 # ownership, modes, the security.capability xattr ping needs - survives a build
 # by an ordinary user. -P because the members are absolute ("/bin/ls").
-$(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_EXTRA_SRCS) $(CONFIG_MK) | $(O)
+$(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
+		$(CONFIG_MK) | $(O)
 	$(Q)rm -rf $(O)/rootstage
 	$(Q)mkdir -p $(O)/rootstage
 	@for pair in $(ROOT_EXTRA); do \
@@ -307,6 +365,13 @@ $(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_EXTRA_SRCS) $(CONFIG_MK) | $(O)
 		echo "  root:    /$${dest#/} from $$src"; \
 	done
 	$(Q)cp $(O)/rootfs.tar $@.tar
+	@# Other projects' tarballs go in whole: tarwak has already laid them
+	@# out, so concatenating is both less work and less to get wrong than
+	@# unpacking and restaging them.
+	$(Q)for t in $(ROOT_TARS); do \
+		printf '  root:    + %s\n' $$t; \
+		tar -APf $(abspath $@).tar $$t || exit 1; \
+	done
 	$(Q)if [ -n "$(strip $(ROOT_EXTRA))" ]; then \
 		(cd $(O)/rootstage && find . -type f -printf '%P\n') | \
 		tar -P --append -f $(abspath $@).tar -C $(O)/rootstage \
@@ -455,6 +520,7 @@ help:
 	@echo "make kernel     build the kernel and install its UAPI headers"
 	@echo "make uboot      build U-Boot for both boards"
 	@echo "make smolutils  build the root filesystem"
+	@echo "make smolwebui  build the web interface and the bus it uses"
 	@echo "make fetch      clone or update the trees in UBOOT_SRC, KERNEL_SRC,"
 	@echo "                SMOLUTILS_DIR"
 	@echo "make qemu-hdl   boot an image under QEMU as far as the U-Boot"

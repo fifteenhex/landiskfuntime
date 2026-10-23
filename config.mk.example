@@ -30,6 +30,14 @@ NOLIBCEXTDIR  = /workspace/src/nolibc-extensions
 # tarwak lays the rootfs out; smolutils' build errors without it.
 TARWAK = /workspace/src/tarwak/build/tarwak
 
+# The web interface and the bus it talks over, which go into the root as the
+# tarballs their own builds produce. smolbus_broker carries the messages,
+# smolwebui_server serves the page on port 8080, and any program that wants a
+# page registers its widgets with the broker. Set SMOLWEBUI_DIR empty for a
+# card without either.
+SMOLWEBUI_DIR = /workspace/src/smolwebui
+SMOLBUS_DIR   = /workspace/src/smolbus
+
 # ---------------------------------------------------------------- where to build
 # Images, staging, and the out-of-tree kernel and U-Boot builds all go here.
 # The kernel build alone is well over a gigabyte, so put it somewhere with
