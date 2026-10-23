@@ -55,12 +55,28 @@ TARWAK = /workspace/src/tarwak/build/tarwak
 # behind it afterwards, with fdisk, starting at the sector this ends on.
 #PART_MB_hdl = 64
 
+# The USL-5P's card: a FAT partition with U-Boot, its environment and the
+# kernel on it, then two root partitions holding a read-only erofs each, then
+# the rest of the card left unallocated. Two roots so that an update can be
+# written into the one that is not running.
+#FAT_MB_usl5p  = 16
+#ROOT_MB_usl5p = 8
+#
+# Or say it outright - <type>,<size>[,<source>] per partition, in table order,
+# where type is ext4, fat16, fat32 or raw and size is <N>M or 'fill'. Files
+# given in BOOT_FILES go in the first filesystem partition, which is the one
+# the SPL reads u-boot.img from.
+#PARTS_usl5p = fat16,16M raw,8M,$(O)/rootfs.erofs raw,8M,$(O)/rootfs.erofs
+
 # ------------------------------------------------------------ what it boots to
 # Each board's /u-boot.env gets the root device matching how its disk is laid
-# out, and smolinit gets a hostname. The images boot an initrd and do not use
-# root= at all, so this is for a box that has been given a disk root since.
+# out, and smolinit gets a hostname. On the USL-5P that is partition 2 or 3,
+# the two erofs roots; the HDL boots the initrd and does not use root= at all
+# until somebody adds a root partition behind the boot one.
 #ROOTDEV_hdl   = /dev/sda3
-#ROOTDEV_usl5p = /dev/sda1
+#ROOTDEV_usl5p = /dev/sda2
+#ROOTARGS_hdl   = rw
+#ROOTARGS_usl5p = ro rootfstype=erofs
 #HOSTNAME_hdl   = landisk
 #HOSTNAME_usl5p = usl5p
 

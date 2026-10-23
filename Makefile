@@ -87,18 +87,43 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 	TARWAK=$(abspath $(TARWAK))
 
 # ------------------------------------------------------------------- layout
-# The USL-5P's image is written to a CompactFlash card and must end exactly at
-# its last sector, so the partition is sized from the card rather than the
-# other way round. `blockdev --getsize64 /dev/sdX` divided by 512, or
-# `blockdev --getsz`. The default is the 64 MB card a stock USL-5P ships with.
-CARD_SECTORS_usl5p ?= 125184
-
+# What the partition table says, per board, as --part <type>,<size>[,<source>]
+# in table order. Partition 1 is the one the SPL reads u-boot.img out of and
+# U-Boot loads the kernel from, so it is also where BOOT_FILES go.
+#
 # The HDL's image is the front of a hard disk and says nothing about the rest
-# of it, so here it is the partition that is sized and the image ends with it.
-PART_MB_hdl ?= 64
+# of it: one ext4 partition, and the image ends with it. Root and data
+# partitions go behind it afterwards with fdisk.
+PART_MB_hdl   ?= 64
+PARTS_hdl     ?= ext4,$(PART_MB_hdl)M
+BOOT_FILES_hdl = u-boot.env=$(O)/u-boot-hdl.env \
+		 boot/zImage=$(ZIMAGE) \
+		 boot/initrd.gz=$(O)/initrd.gz
+BOOT_DEPS_hdl  = $(O)/initrd.gz
+CARD_ARGS_hdl ?=
 
-CARD_ARGS_hdl   ?= --part-sectors $(shell echo $$(( $(PART_MB_hdl) * 2048 )))
-CARD_ARGS_usl5p ?= --card-sectors $(CARD_SECTORS_usl5p)
+# The USL-5P's image is a whole CompactFlash card, so it is sized from the
+# card rather than the other way round - `blockdev --getsz /dev/sdX`, or
+# --getsize64 divided by 512. The default is the 64 MB card a stock USL-5P
+# ships with.
+#
+# Its layout is A/B: a FAT partition with U-Boot, its environment and the
+# kernel on it - FAT because anything can write one, including the SPL, which
+# is smaller for reading FAT than ext4 - and then two root partitions, each
+# holding a read-only erofs image written to the partition raw. An update is
+# written into whichever one is not running, and ${rootdev} in u-boot.env says
+# which that is. The rest of the card is left unallocated: it is the owner's,
+# and a partition table that claims it would have to be rewritten to use it.
+CARD_SECTORS_usl5p ?= 125184
+FAT_MB_usl5p       ?= 16
+ROOT_MB_usl5p      ?= 8
+PARTS_usl5p        ?= fat16,$(FAT_MB_usl5p)M \
+		      raw,$(ROOT_MB_usl5p)M,$(O)/rootfs.erofs \
+		      raw,$(ROOT_MB_usl5p)M,$(O)/rootfs.erofs
+BOOT_FILES_usl5p    = u-boot.env=$(O)/u-boot-usl5p.env \
+		      boot/zImage=$(ZIMAGE)
+BOOT_DEPS_usl5p     = $(O)/rootfs.erofs
+CARD_ARGS_usl5p    ?= --card-sectors $(CARD_SECTORS_usl5p)
 
 # Partition 1 may not start below LBA 128 - that is inside the sectors the
 # SPL's boot stub reads. 2048 is the modern default and leaves room to spare.
@@ -110,8 +135,23 @@ PART_START ?= 2048
 # disk partition - the images here boot the initrd and never use it - but it is
 # what the built-in `bootz` path would use, so each board gets the one that
 # matches how its disk is laid out.
+# The HDL's root is a partition somebody adds behind the boot one; the
+# USL-5P's is partition 2 or 3, each a read-only erofs written to the
+# partition raw. Switching a USL-5P to its other root is one line in
+# /u-boot.env on the card, or `setenv rootdev /dev/sda3; saveenv`-less
+# editing of that file from the running system.
 ROOTDEV_hdl   ?= /dev/sda3
-ROOTDEV_usl5p ?= /dev/sda1
+ROOTDEV_usl5p ?= /dev/sda2
+ROOTARGS_hdl   ?= rw
+ROOTARGS_usl5p ?= ro rootfstype=erofs
+
+# One line about rootdev in the generated file, since what it means differs:
+# on the HDL it is a partition somebody has yet to make.
+ENV_NOTE_hdl   ?= rootdev is the partition to mount as root, which on this \
+		  board is one you add behind the boot partition with fdisk.
+ENV_NOTE_usl5p ?= rootdev picks which of this card's two erofs root \
+		  partitions to boot; an update is written into the other one, \
+		  and changing this line is how the box is switched over.
 HOSTNAME_hdl   ?= landisk
 HOSTNAME_usl5p ?= usl5p
 
@@ -222,12 +262,15 @@ smolutils: check
 # something was actually recompiled is the binaries, so that is what this
 # asks about. The sub-make still runs every time: it is the only thing that
 # knows when one of them needs rebuilding.
-$(O)/initrd.gz: smolutils | $(O)
+$(O)/rootfs.erofs $(O)/initrd.gz: smolutils | $(O)
 	@if [ ! -f $@ ] || [ -n "$$(find $(SMOLUTILS_DIR) -maxdepth 1 \
 		\( -name '*.$(SMOL_CPU).elf' -o -name 'rootfs.tarwak.json' \) \
 		-newer $@ -print -quit)" ]; then \
-		printf '  initrd:  %s from %s\n' $@ $(SMOLUTILS_EROFS); \
-		gzip -9c $(SMOLUTILS_EROFS) > $@; \
+		printf '  root:    %s from %s\n' $@ $(SMOLUTILS_EROFS); \
+		case $@ in \
+		*.gz) gzip -9c $(SMOLUTILS_EROFS) > $@;; \
+		*)    cp $(SMOLUTILS_EROFS) $@;; \
+		esac; \
 		printf '           %s bytes\n' "$$(stat -c %s $@)"; \
 	fi
 
@@ -242,7 +285,10 @@ $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 	  echo "# /u-boot.env on the boot partition at every start. One"; \
 	  echo "# name=value per line, no quotes. Built-in defaults apply to"; \
 	  echo "# anything left out; see include/configs/landisk.h in U-Boot."; \
+	  echo "#"; \
+	  echo "# $(ENV_NOTE_$*)"; \
 	  echo "rootdev=$(ROOTDEV_$*)"; \
+	  echo "rootargs=$(ROOTARGS_$*)"; \
 	  echo "rdargs=-- $(strip $(call RDARGS,$(HOSTNAME_$*)))"; \
 	  echo "#console=$(CONSOLE)"; \
 	  echo "#kernel=/boot/zImage"; \
@@ -259,16 +305,18 @@ $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 # ------------------------------------------------------------------- images
 # One rule for both boards: the difference between them is the U-Boot that
 # goes on, how the image is sized, and what the environment says.
+.SECONDEXPANSION:
+
 $(O)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
 		$(O)/uboot-%/spl/u-boot-spl.bin $(O)/u-boot-%.env \
-		$(ZIMAGE) $(O)/initrd.gz $(CONFIG_MK) | $(O)
+		$(ZIMAGE) $$(BOOT_DEPS_$$*) $(CONFIG_MK) | $(O)
 	python3 tools/mkcard.py -o $@ \
 		--spl $(O)/uboot-$*/spl/u-boot-spl.bin \
-		--uboot $(O)/uboot-$*/u-boot.img \
-		--part-start $(PART_START) $(CARD_ARGS_$*) \
-		u-boot.env=$(O)/u-boot-$*.env \
-		boot/zImage=$(ZIMAGE) \
-		boot/initrd.gz=$(O)/initrd.gz \
+		--part-start $(PART_START) \
+		$(foreach p,$(PARTS_$*),--part $(p)) \
+		$(CARD_ARGS_$*) \
+		u-boot.img=$(O)/uboot-$*/u-boot.img \
+		$(BOOT_FILES_$*) \
 		$(BOOT_EXTRA)
 	@echo
 	@echo "Write it with, for example:"

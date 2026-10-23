@@ -12,6 +12,8 @@ Two boards, one image each:
 | SoC | SH7751R | SH7751R |
 | boots from | hard disk on an Artop ATP865 IDE controller on PCI | CompactFlash in the socket on area 5 |
 | image is | the front of the disk: SPL + a 64 MiB boot partition | the whole card, sized to it exactly |
+| boot partition | ext4, with the kernel and an initrd in it | FAT16, with the kernel in it |
+| root | an erofs initrd in RAM; a disk root is yours to add behind | two 8 MiB erofs partitions, A and B |
 | U-Boot defconfig | `landisk_defconfig` | `landisk_usl5p_defconfig` |
 
 They are otherwise the same box - same CPLD, same console on SCIF1, same RTC
@@ -70,35 +72,63 @@ stock USL-5P ships with.
 
 ## What is on an image
 
-The layout is not ours to choose. SH-IPL+g, the ROM monitor in the board's
-flash, reads LBA 0 of the disk it booted from into RAM at 0x8c200000 and jumps
-there with nothing passed. So sector 0 is both code and partition table.
+The start of one is not ours to choose. SH-IPL+g, the ROM monitor in the
+board's flash, reads LBA 0 of the disk it booted from into RAM at 0x8c200000
+and jumps there with nothing passed. So sector 0 is both code and partition
+table, and the SPL continues in the sectors its own stub reads:
 
 ```
- LBA        byte
- 0 ─────── 0x000000 ┬───────────────────────────────────────────────┐
-                    │ MBR: the SPL's boot sector stub               │ ← the ROM
-                    │   @0x1be  partition table (64 bytes)          │   reads THIS
-                    │   @0x1fe  0x55 0xaa                           │   and jumps
- 1 ─────── 0x000200 ┼───────────────────────────────────────────────┤
-                    │ the rest of u-boot-spl.bin  (~15 KiB)         │
-                    │   ext4 reader + DOS partition table +         │
-                    │   the ROM's READ SECTORS service              │
- 128 ───── 0x010000 ┼───────────────────────────────────────────────┤ ← the stub
-                    │ unused gap                                    │   stops here
- 2048 ──── 0x100000 ┼═══════════════════════════════════════════════╡
-                    ║ partition 1 - type 0x83, bootable, ext4       ║
-                    ║   /u-boot.img     ← the SPL finds this BY NAME║
-                    ║   /u-boot.env     imported at every start     ║
-                    ║   /boot/zImage    }  what bootcmd loads       ║
-                    ║   /boot/initrd.gz }                           ║
-                    ╜                                               ╜
+ LBA 0 ──────┬──────────────────────────────────────────────┐
+             │ sector 0 of u-boot-spl.bin: the boot stub,   │ ← the ROM reads
+             │ with our partition table at 0x1be and the    │   THIS sector
+             │ 0x55aa at 0x1fe                              │   and jumps to it
+ LBA 1 ──────┼──────────────────────────────────────────────┤
+             │ the rest of u-boot-spl.bin (13-15 KiB)       │
+ LBA 128 ────┼──────────────────────────────────────────────┤ ← the stub stops
+             │ unused; no partition may start below 128     │   here
+ LBA 2048 ───┴──────────────────────────────────────────────┘
 ```
 
-Nothing above is at a fixed offset except the SPL itself: it has ext4 and the
-partition table linked into it and looks `u-boot.img` up by name, so the file
-can be replaced in place by anything that can write the filesystem - U-Boot's
-own `ext4write`, or `cp` from Linux on the box.
+From there the two boards differ, because what they boot from differs.
+
+### usl5p - 125184 sectors, the whole card
+
+```
+Device    Boot   Start      End  Sectors   Size  Id  Type
+img1      *       2048    34815    32768  16.0M  0e  FAT16 (LBA)
+img2             34816    51199    16384   8.0M  83  Linux
+img3             51200    67583    16384   8.0M  83  Linux
+                67584   125183    57600  28.1M      unallocated
+```
+
+* **partition 1, FAT16** - `/u-boot.img`, `/u-boot.env`, `/boot/zImage`. FAT
+  because anything can write one, and because the SPL is 2 KiB smaller for
+  reading FAT than ext4, which counts when it has to fit in 127 sectors.
+* **partitions 2 and 3** - a read-only erofs root each, written to the
+  partition raw rather than as a file in a filesystem. Two of them so that an
+  update has somewhere to go: it is written into whichever one is not running,
+  and `rootdev` in `/u-boot.env` says which the box boots. They are identical
+  as built.
+* **the rest** is left unallocated on purpose. It is the owner's, and a
+  partition table that claimed it would have to be rewritten to use it.
+
+### hdl - the front of a disk
+
+```
+Device    Boot   Start      End  Sectors   Size  Id  Type
+img1      *       2048   133119   131072  64.0M  83  Linux (ext4)
+```
+
+`/u-boot.img`, `/u-boot.env`, `/boot/zImage` and `/boot/initrd.gz`. The image
+ends with the partition and says nothing about the rest of the disk; root and
+data partitions go behind it with `fdisk`, which is safe because `fdisk` only
+rewrites bytes 0x1be..0x1ff of sector 0 and leaves the SPL's code below that
+alone. The root here is the initrd, unpacked into `/dev/ram0`, so the box
+boots to a shell before any of those partitions exist.
+
+In both cases `u-boot.img` is found in partition 1 by name, by an SPL that has
+a filesystem reader and the DOS partition table linked into it, so nothing
+past sector 0 is at a fixed offset.
 
 The boot chain, and what each step is allowed to assume:
 
@@ -106,12 +136,13 @@ The boot chain, and what each step is allowed to assume:
 |---|---|---|
 | SH-IPL+g ROM → boot stub | LBA 0, hardwired in the ROM | yes, unavoidable |
 | boot stub → SPL | LBA 1..127 | yes, but self-contained |
-| SPL → `u-boot.img` | partition table, then ext4 by filename | no |
+| SPL → `u-boot.img` | partition table, then FAT or ext4 by filename | no |
 | U-Boot → `u-boot.env`, kernel, initrd | ext4 by filename | no |
 
-The root is an erofs, loaded as a classic initrd and unpacked into `/dev/ram0`.
-Nothing on the disk has to exist beyond the boot partition for the box to come
-up, which is why one image per board is enough.
+On the USL-5P the root is partition 2 or 3, mounted read-only straight off the
+card; on the HDL it is an erofs loaded as a classic initrd and unpacked into
+`/dev/ram0`, so nothing beyond the boot partition has to exist there for the
+box to come up.
 
 ## Using it
 
@@ -137,6 +168,22 @@ smolsh / >
 `smolinit.securetty` is set for the serial console in the generated
 `u-boot.env`, which is what gets you a root shell on a box whose only other
 way in is the network. Take it out for anything that is not a bench.
+
+### Switching a USL-5P to its other root
+
+`/u-boot.env` on the card's FAT partition says which root is booted:
+
+```
+rootdev=/dev/sda2
+rootargs=ro rootfstype=erofs
+```
+
+Change it to `sda3` and the box boots the other one at the next start. That
+file is a plain text file on a FAT partition, so it can be edited from
+anything - including U-Boot itself, with `fatwrite`, and the box's own Linux.
+An update therefore means: write a new erofs over the partition that is not
+running, change that line, reboot - and if it does not come up, change the
+line back.
 
 ### Changing a box that already boots
 
@@ -166,6 +213,12 @@ reserved memory" - so load to `0x8e900000`.
   replace its own kernel. `mkcard.py` passes `-O ^64bit,^metadata_csum`.
 * **The HDL's image is not a whole disk.** It ends with the boot partition;
   add root and data partitions behind it with `fdisk`, starting after it.
+* **A FAT-reading SPL needs a bigger early malloc pool.** `struct fat_itr`
+  embeds a 64 KiB cluster buffer and the SPL's simple allocator has no
+  working `free()`, so the two reads it takes to load `u-boot.img` want
+  128 KiB and a 64 KiB pool dies with `alloc space exhausted`.
+  `landisk_usl5p_defconfig` asks for 0x40000; the measured high water mark is
+  0x21e90.
 
 ## Where things are
 
