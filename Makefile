@@ -264,9 +264,44 @@ comma = ,
 # makes the serial console a secure one, which is what gets you a root shell on
 # a box with no other way in; drop it for anything that is not a bench.
 RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
-	  smolinit.dhcpif=eth0 smolinit.securetty=$(CONSOLE_DEV) \
-	  $(if $(BEACON_BROKER),smolinit.minion=/bin/beacon$(comma)$(BEACON_BROKER)$(comma)$(or $(BEACON_TOPIC),$(1))) \
-	  $(if $(SMOLWEBUI_DIR),$(WEBUI_MINIONS))
+	  smolinit.dhcpif=eth0 \
+	  $(if $(SECURETTY),smolinit.securetty=$(CONSOLE_DEV)) \
+	  $(if $(TELNETD),smolinit.minion=/sbin/telnetd) \
+	  $(if $(BEACON_BROKER),smolinit.minion=/bin/beacon$(comma)$(BEACON_BROKER)$(comma)$(or $(BEACON_TOPIC),$(1)/beacon)) \
+	  $(if $(SMOLWEBUI_DIR),$(WEBUI_MINIONS)) \
+	  $(foreach m,$(MINIONS),smolinit.minion=$(m))
+
+# A login over the network, which is how you get in when the serial console is
+# busy carrying somebody else's. Every other box on this bench runs one.
+#
+# It goes with SECURETTY, and the two are worth setting together: with a
+# secure tty, telnetd prints a one-off code there and admits nobody without
+# it, which is right in front of the board and useless when the only thing
+# reading that console is a one-way bridge. Both cost command line characters,
+# which on a board that is already carrying somebody else's consoles is the
+# thing in short supply - see CMDLINE_MAX.
+TELNETD   ?= y
+SECURETTY ?= y
+
+# Anything else this particular board should start at boot, one entry per
+# program, as smold wants it: the program then its arguments with commas where
+# the spaces would be, since u-boot.env cannot carry quotes.
+#
+# This is where the USL-5P's real job goes. It hosts the serial consoles of the
+# boards that have no network of their own - an MVME147 on an FT232R, a
+# T-SH7706LSR on a PL2303 - and bridges them to MQTT with serial2mqtt. Those
+# bridges used to be started by hand into /tmp, so every reboot of this box
+# took the rest of the bench off the air until somebody noticed. As minions
+# they come back by themselves.
+#
+# They are not defaulted here: the device names depend on which converter
+# enumerated first and the broker address is not this repository's business.
+# See config.mk.example.
+#
+# smold keeps eight minion slots and allows sixteen arguments each, and a
+# getty, telnetd, the beacon and the three web interface ones are five of the
+# eight before this list is read.
+MINIONS ?=
 
 # The web interface, started at boot when SMOLWEBUI_DIR put it in the root.
 # Having the binaries there is not enough - smold starts nothing it was not
@@ -285,11 +320,11 @@ WEBUI_MINIONS ?= smolinit.minion=/bin/smolbus_broker \
 # <BEACON_TOPIC>/<hostname>. Set BEACON_BROKER to start it at boot. The
 # arguments are comma separated because u-boot.env can't carry quotes.
 #
-# BEACON_TOPIC defaults to the board's own hostname, not to a name for the
-# family: every other topic on this bench is <board>/<thing> - usl5p/serial,
-# landisk/files - so a USL-5P beaconing under landisk/ would be sitting in the
-# HDL's tree, which is the one box it is not. Set it to share a tree on
-# purpose.
+# BEACON_TOPIC defaults to <hostname>/beacon, which is what the rest of this
+# bench looks like: usl5p/beacon beside usl5p/serial. It is published to
+# verbatim - smolmqtt's beacon stopped appending the host's name once it was
+# clear that a family name like "landisk" put one board's beacon inside
+# another's tree, and the name is in the document anyway.
 BEACON_BROKER ?=
 BEACON_TOPIC  ?=
 
@@ -440,8 +475,33 @@ $(O)/initrd.gz: $(O)/rootfs.erofs
 # One file per board. Comments and all: it is read by a person as often as by
 # U-Boot, and a card whose environment explains itself is a card somebody else
 # can change.
+# The kernel command line has a hard ceiling and nothing tells you when you
+# cross it: sh's COMMAND_LINE_SIZE is 512, setup.c strscpy()s into a buffer
+# that size, and what does not fit is simply gone. The symptom is a minion
+# whose arguments were cut in half - it fails with a usage message into
+# /run/smol/dungeon/<name>/err and smold, seeing it die inside a second, gives
+# up on it. Paid for once on the USL-5P, with the T-SH7706LSR's console bridge
+# as the casualty.
+#
+# U-Boot composes bootargs from rootdev, rootargs and rdargs, so this is the
+# length to check.
+CMDLINE_MAX ?= 512
+
 $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 	@printf '  env:     %s\n' $@
+	@len=$$(printf 'console=%s root=%s %s panic=10 %s' \
+		'$(CONSOLE)' '$(ROOTDEV_$*)' '$(ROOTARGS_$*)' \
+		'-- $(strip $(call RDARGS,$(HOSTNAME_$*)))' | wc -c); \
+	 if [ "$$len" -gt "$(CMDLINE_MAX)" ]; then \
+		echo "ERROR: $* would boot with a $$len character command line and"; \
+		echo "       the kernel keeps $(CMDLINE_MAX). The tail is dropped in"; \
+		echo "       silence, so a minion at the end loses its arguments and"; \
+		echo "       dies with a usage message nobody reads."; \
+		echo "       Shorten MINIONS, drop one, or raise COMMAND_LINE_SIZE"; \
+		echo "       in the kernel and CMDLINE_MAX here."; \
+		exit 1; fi; \
+	 printf '  env:     %s of %s command line characters used\n' \
+		"$$len" "$(CMDLINE_MAX)"
 	@{ \
 	  echo "# U-Boot environment for the LANDISK $*, imported from"; \
 	  echo "# /u-boot.env on the boot partition at every start. One"; \

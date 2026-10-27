@@ -43,6 +43,21 @@ SMOLBUS_DIR   = /workspace/src/smolbus
 # takes those boards off the air.
 SMOLMQTT_DIR  = /workspace/src/smolmqtt
 
+# Programs this board should start at boot, beyond the ones the Makefile knows
+# about (a getty, telnetd, the web interface, the beacon). One entry per
+# program: the program then its arguments, commas where the spaces would be,
+# because u-boot.env cannot carry quotes.
+#
+# On the USL-5P this is how the serial consoles it carries for the rest of the
+# bench come back after a reboot - they used to be started by hand into /tmp:
+#MINIONS = /bin/serial2mqtt,-b,9600,-m,ascii,/dev/ttyUSB1,<broker>,m68k/mvme147/serial \
+#	  /bin/serial2mqtt,-b,115200,-m,ascii,-d,100,/dev/ttyUSB2,<broker>,sh7706lsr/serial
+
+# The beacon: an "I am here" on MQTT once a minute. BEACON_TOPIC defaults to
+# <hostname>/beacon; set BEACON_BROKER to a broker this board can actually
+# reach, which is not necessarily the one your workstation uses.
+#BEACON_BROKER = <broker>
+
 # ---------------------------------------------------------------- where to build
 # Images, staging, and the out-of-tree kernel and U-Boot builds all go here.
 # The kernel build alone is well over a gigabyte, so put it somewhere with
