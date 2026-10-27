@@ -38,6 +38,11 @@ TARWAK = /workspace/src/tarwak/build/tarwak
 SMOLWEBUI_DIR = /workspace/src/smolwebui
 SMOLBUS_DIR   = /workspace/src/smolbus
 
+# serial2mqtt and the other MQTT bridges. The USL-5P relays the MVME147's and
+# the T-SH7706LSR's serial consoles to the broker, so a root without this
+# takes those boards off the air.
+SMOLMQTT_DIR  = /workspace/src/smolmqtt
+
 # ---------------------------------------------------------------- where to build
 # Images, staging, and the out-of-tree kernel and U-Boot builds all go here.
 # The kernel build alone is well over a gigabyte, so put it somewhere with
@@ -88,6 +93,11 @@ SMOLBUS_DIR   = /workspace/src/smolbus
 #HOSTNAME_hdl   = landisk
 #HOSTNAME_usl5p = usl5p
 
+# Start smolmqtt's beacon at boot, announcing the box on MQTT every minute
+# under <BEACON_TOPIC>/<hostname>. Leave BEACON_BROKER empty for no beacon.
+#BEACON_BROKER = 192.168.2.1
+#BEACON_TOPIC  = landisk
+
 # 9600 is not a choice: it is the speed the ROM monitor talks at, and the
 # kernel inherits it so one terminal sees the whole boot.
 #CONSOLE = ttySC1,9600
@@ -104,7 +114,9 @@ SMOLBUS_DIR   = /workspace/src/smolbus
 #        NOLIBCDIR=$(NOLIBCDIR) NOLIBCEXTDIR=$(NOLIBCEXTDIR) \
 #        UAPIDIR=$(UAPIDIR) SMOLUTILSDIR=$(SMOLUTILS_DIR) serial2mqtt.sh4.elf
 #
-#ROOT_EXTRA = /bin/serial2mqtt=../smolmqtt/serial2mqtt.sh4.elf
+# serial2mqtt does not belong here any more: SMOLMQTT_DIR above builds it and
+# the whole of smolmqtt into the root, so a one-off copy would only shadow it.
+#ROOT_EXTRA = /bin/hello=../hello/hello.sh4.elf
 
 # More files for the boot partition, as <path on the card>=<file here>. There
 # is no package manager and the root is an initrd in RAM, so this is where a

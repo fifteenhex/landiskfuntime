@@ -124,6 +124,16 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 SMOLWEBUI_DIR ?= ../smolwebui
 SMOLBUS_DIR   ?= ../smolbus
 
+# smolmqtt: the MQTT client and the little bridges over it. serial2mqtt is why
+# this is not optional on the USL-5P - that box hosts the serial consoles of
+# the other boards on the bench (an MVME147 and a T-SH7706LSR, on USB
+# converters) and relays them to the broker, so a root without it leaves those
+# two with no console at all. mqttfile is how files reach any of them.
+#
+# Learned the hard way: a root built from smolutils alone boots perfectly and
+# takes the rest of the bench off the air. Set empty for a card without it.
+SMOLMQTT_DIR  ?= ../smolmqtt
+
 # How every smol* project here is built: one arch, one toolchain, and paths to
 # the siblings. NOPIE because upstream nolibc cannot self-relocate yet.
 SMOL_MAKE = $(MAKE) SMOL_ARCH=$(SMOL_CPU) NOPIE=1 \
@@ -136,6 +146,10 @@ ifneq ($(strip $(SMOLWEBUI_DIR)),)
 ROOT_TARS += $(O)/smolbus.$(SMOL_CPU).tar $(O)/smolwebui.$(SMOL_CPU).tar
 endif
 
+ifneq ($(strip $(SMOLMQTT_DIR)),)
+ROOT_TARS += $(O)/smolmqtt.$(SMOL_CPU).tar
+endif
+
 .PHONY: smolwebui
 smolwebui: check
 	@[ -d "$(SMOLBUS_DIR)" ] || { \
@@ -146,20 +160,29 @@ smolwebui: check
 	$(SMOL_MAKE) -C $(SMOLWEBUI_DIR) \
 		SMOLBUSDIR=$(abspath $(SMOLBUS_DIR)) smolwebui.$(SMOL_CPU).tar
 
+.PHONY: smolmqtt
+smolmqtt: check
+	@[ -d "$(SMOLMQTT_DIR)" ] || { \
+		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); serial2mqtt is in"; \
+		echo "it, and the USL-5P carries the other boards' consoles."; \
+		echo "set SMOLMQTT_DIR empty for a card without it."; exit 1; }
+	$(SMOL_MAKE) -C $(SMOLMQTT_DIR) smolmqtt.$(SMOL_CPU).tar
+
 # A copy of each tarball, for the same reason the root's own copy exists: both
 # targets are phony and re-tar every time, and a tar records an mtime per
 # member, so depending on them directly would rebuild the root and both images
 # on every run. Restage only when a binary is actually newer.
 define smol_tar_rule
-$(O)/$(1).$(SMOL_CPU).tar: smolwebui | $(O)
+$(O)/$(1).$(SMOL_CPU).tar: $(3) | $(O)
 	@if [ ! -f $$@ ] || [ -n "$$$$(find $(2) -maxdepth 1 \
 		-name '*.$(SMOL_CPU).elf' -newer $$@ -print -quit)" ]; then \
 		printf '  root:    %s from %s\n' $$@ $(2)/$(1).$(SMOL_CPU).tar; \
 		cp $(2)/$(1).$(SMOL_CPU).tar $$@; \
 	fi
 endef
-$(eval $(call smol_tar_rule,smolbus,$(SMOLBUS_DIR)))
-$(eval $(call smol_tar_rule,smolwebui,$(SMOLWEBUI_DIR)))
+$(eval $(call smol_tar_rule,smolbus,$(SMOLBUS_DIR),smolwebui))
+$(eval $(call smol_tar_rule,smolwebui,$(SMOLWEBUI_DIR),smolwebui))
+$(eval $(call smol_tar_rule,smolmqtt,$(SMOLMQTT_DIR),smolmqtt))
 
 # ------------------------------------------------------------------- layout
 # What the partition table says, per board, as --part <type>,<size>[,<source>]
@@ -241,7 +264,14 @@ comma = ,
 # makes the serial console a secure one, which is what gets you a root shell on
 # a box with no other way in; drop it for anything that is not a bench.
 RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
-	  smolinit.dhcpif=eth0 smolinit.securetty=$(CONSOLE_DEV)
+	  smolinit.dhcpif=eth0 smolinit.securetty=$(CONSOLE_DEV) \
+	  $(if $(BEACON_BROKER),smolinit.minion=/bin/beacon$(comma)$(BEACON_BROKER)$(comma)$(BEACON_TOPIC))
+
+# smolmqtt's beacon says "I am here" on MQTT once a minute, under
+# <BEACON_TOPIC>/<hostname>. Set BEACON_BROKER to start it at boot. The
+# arguments are comma separated because u-boot.env can't carry quotes.
+BEACON_BROKER ?=
+BEACON_TOPIC  ?= landisk
 
 # More files for the boot partition, as <path on the card>=<file here>. Kernel
 # modules, a second kernel to fall back on, anything U-Boot should be able to
@@ -521,6 +551,7 @@ help:
 	@echo "make uboot      build U-Boot for both boards"
 	@echo "make smolutils  build the root filesystem"
 	@echo "make smolwebui  build the web interface and the bus it uses"
+	@echo "make smolmqtt   build serial2mqtt and the other MQTT bridges"
 	@echo "make fetch      clone or update the trees in UBOOT_SRC, KERNEL_SRC,"
 	@echo "                SMOLUTILS_DIR"
 	@echo "make qemu-hdl   boot an image under QEMU as far as the U-Boot"

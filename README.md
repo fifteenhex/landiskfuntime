@@ -262,9 +262,14 @@ keeper /bin/smolwebui_server                       # port 8080
 keeper /bin/serial2mqtt -b 9600 -m ascii /dev/ttyUSB0 <broker> <topic>
 ```
 
-`smolinit.minion=` on the kernel command line would be the way to have them
-start at boot, but U-Boot's parser eats the quotes a minion with arguments
-needs, so that does not work from `u-boot.env` yet.
+To start one at boot put it in `rdargs` in `u-boot.env` as a minion, with
+commas where the spaces would be, since the environment cannot carry quotes:
+
+```
+smolinit.minion=/bin/beacon,192.168.2.1,landisk
+```
+
+`BEACON_BROKER` in `config.mk` does exactly that for smolmqtt's beacon.
 
 ## Where things are
 
