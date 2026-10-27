@@ -265,13 +265,33 @@ comma = ,
 # a box with no other way in; drop it for anything that is not a bench.
 RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
 	  smolinit.dhcpif=eth0 smolinit.securetty=$(CONSOLE_DEV) \
-	  $(if $(BEACON_BROKER),smolinit.minion=/bin/beacon$(comma)$(BEACON_BROKER)$(comma)$(BEACON_TOPIC))
+	  $(if $(BEACON_BROKER),smolinit.minion=/bin/beacon$(comma)$(BEACON_BROKER)$(comma)$(or $(BEACON_TOPIC),$(1))) \
+	  $(if $(SMOLWEBUI_DIR),$(WEBUI_MINIONS))
+
+# The web interface, started at boot when SMOLWEBUI_DIR put it in the root.
+# Having the binaries there is not enough - smold starts nothing it was not
+# told to - so without these the server is on the card and never runs, which
+# is exactly how it looked for a while.
+#
+# In this order, and it matters: the broker has to be listening before the two
+# that talk to it. They tolerate it not being up yet, but only since smolbus
+# `intern-registry-race-20261025` and smolwebui `intern-sysinfo-brokerwait-20261025`
+# - before those, losing that race cost the whole boot in silence.
+WEBUI_MINIONS ?= smolinit.minion=/bin/smolbus_broker \
+		 smolinit.minion=/bin/smolwebui_server \
+		 smolinit.minion=/bin/smolwebui_sysinfo
 
 # smolmqtt's beacon says "I am here" on MQTT once a minute, under
 # <BEACON_TOPIC>/<hostname>. Set BEACON_BROKER to start it at boot. The
 # arguments are comma separated because u-boot.env can't carry quotes.
+#
+# BEACON_TOPIC defaults to the board's own hostname, not to a name for the
+# family: every other topic on this bench is <board>/<thing> - usl5p/serial,
+# landisk/files - so a USL-5P beaconing under landisk/ would be sitting in the
+# HDL's tree, which is the one box it is not. Set it to share a tree on
+# purpose.
 BEACON_BROKER ?=
-BEACON_TOPIC  ?= landisk
+BEACON_TOPIC  ?=
 
 # More files for the boot partition, as <path on the card>=<file here>. Kernel
 # modules, a second kernel to fall back on, anything U-Boot should be able to
