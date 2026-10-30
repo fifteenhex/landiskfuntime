@@ -58,6 +58,13 @@ SMOLMQTT_DIR  = /workspace/src/smolmqtt
 # reach, which is not necessarily the one your workstation uses.
 #BEACON_BROKER = <broker>
 
+# How many command line characters the kernel on the card will keep. The
+# asm-generic default sh inherits is 512, which half a dozen minions with
+# arguments will exceed - and the kernel drops the tail without a word, so the
+# build refuses to go over this. linux.git:intern-sh-cmdline-20261027 raises it
+# to 2048 for sh; set this to match the kernel you are shipping, not higher.
+#CMDLINE_MAX = 2048
+
 # ---------------------------------------------------------------- where to build
 # Images, staging, and the out-of-tree kernel and U-Boot builds all go here.
 # The kernel build alone is well over a gigabyte, so put it somewhere with
