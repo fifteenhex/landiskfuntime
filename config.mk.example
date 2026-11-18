@@ -60,7 +60,7 @@ SMOLMQTT_DIR  = /workspace/src/smolmqtt
 # has room for.
 #MINIONS = /bin/serial2mqtt,-b,9600,-m,ascii,/dev/ttyUSB1,<broker>,m68k/mvme147/serial \
 #	  /bin/serial2mqtt,-b,115200,-m,ascii,-d,100,/dev/ttyUSB2,<broker>,sh7706lsr/serial \
-#	  /bin/smolwebui_console,-r,18,<broker>,MVME147=m68k/mvme147/serial,T-SH7706LSR=sh7706lsr/serial:lf
+#	  /bin/smolwebui_console,-r,18,<broker>,MVME147=m68k/mvme147/serial,T-SH7706LSR=sh7706lsr/serial:lf,E17=m68k/e17/serial
 
 # The beacon: an "I am here" on MQTT once a minute. BEACON_TOPIC defaults to
 # <hostname>/beacon; set BEACON_BROKER to a broker this board can actually
