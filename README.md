@@ -260,7 +260,16 @@ su
 keeper /bin/smolbus_broker
 keeper /bin/smolwebui_server                       # port 8080
 keeper /bin/serial2mqtt -b 9600 -m ascii /dev/ttyUSB0 <broker> <topic>
+keeper /bin/smolwebui_console <broker> MVME147=<topic>
 ```
+
+That last one puts the consoles this box bridges onto its own web page,
+with a keyboard: it subscribes to the `<topic>/rx` the bridge beside it
+publishes and sends keystrokes back as `<topic>/tx`, so the page and
+`clank` are looking at the same bytes through the same path and neither
+has to know about the other. **Input starts locked** and there is a
+toggle on the page to unlock it, which is what keeps a browser tab from
+typing at a board mid-transfer.
 
 To start one at boot put it in `rdargs` in `u-boot.env` as a minion, with
 commas where the spaces would be, since the environment cannot carry quotes:

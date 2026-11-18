@@ -131,7 +131,10 @@ SMOLBUS_DIR   ?= ../smolbus
 # two with no console at all. mqttfile is how files reach any of them.
 #
 # Learned the hard way: a root built from smolutils alone boots perfectly and
-# takes the rest of the bench off the air. Set empty for a card without it.
+# takes the rest of the bench off the air.
+#
+# It is no longer separable from SMOLWEBUI_DIR either: smolwebui_console, which
+# puts those same consoles on the web page, is built against smolmqtt.
 SMOLMQTT_DIR  ?= ../smolmqtt
 
 # How every smol* project here is built: one arch, one toolchain, and paths to
@@ -156,9 +159,15 @@ smolwebui: check
 		echo "no smolbus checkout at $(SMOLBUS_DIR); it carries the"; \
 		echo "messages between the server and the programs with pages."; \
 		exit 1; }
+	@[ -d "$(SMOLMQTT_DIR)" ] || { \
+		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); smolwebui_console"; \
+		echo "is built against it, so smolwebui needs it even on a card"; \
+		echo "that would otherwise do without MQTT."; exit 1; }
 	$(SMOL_MAKE) -C $(SMOLBUS_DIR) smolbus.$(SMOL_CPU).tar
 	$(SMOL_MAKE) -C $(SMOLWEBUI_DIR) \
-		SMOLBUSDIR=$(abspath $(SMOLBUS_DIR)) smolwebui.$(SMOL_CPU).tar
+		SMOLBUSDIR=$(abspath $(SMOLBUS_DIR)) \
+		SMOLMQTTDIR=$(abspath $(SMOLMQTT_DIR)) \
+		smolwebui.$(SMOL_CPU).tar
 
 .PHONY: smolmqtt
 smolmqtt: check
@@ -298,9 +307,11 @@ SECURETTY ?= y
 # enumerated first and the broker address is not this repository's business.
 # See config.mk.example.
 #
-# smold keeps eight minion slots and allows sixteen arguments each, and a
-# getty, telnetd, the beacon and the three web interface ones are five of the
-# eight before this list is read.
+# smold keeps eight minion slots and allows sixteen arguments each, and
+# telnetd, the beacon and the three web interface ones are five of the eight
+# before this list is read. Two serial2mqtt bridges and a smolwebui_console
+# are the other three, so this box is at the limit. A ninth is refused with
+# "Too many minions" on the console, which at 9600 baud goes past in the boot.
 MINIONS ?=
 
 # The web interface, started at boot when SMOLWEBUI_DIR put it in the root.
