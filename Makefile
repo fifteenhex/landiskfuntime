@@ -442,12 +442,36 @@ $(O)/rootfs.tar: smolutils | $(O)
 		cp $(SMOLUTILS_TAR) $@; \
 	fi
 
+# What the root was built from, written into the root as a text file: the
+# commit of every component and the sha256 of every file. Without it a box
+# cannot be asked what it is running - these roots have no package manager
+# and no /etc - and the only way to find out is to rebuild candidate trees
+# and compare binary hashes, which is a morning's work. See tools/stamp.py.
+#
+# Set empty for a root without it.
+STAMP ?= /etc/version
+
+# The components it records: a name and the checkout it was built from; an
+# empty directory drops out.
+#
+# Only what is actually IN the root. The kernel and U-Boot live on the boot
+# partition and are not rebuilt by every run that rebuilds a root, so naming
+# whatever branch their checkouts happen to be on would be a claim about the
+# card that is not true. Both say what they are at runtime anyway:
+# /proc/version carries the kernel's git describe and U-Boot prints its own
+# version at every start.
+STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
+		   smolbus=$(abspath $(SMOLBUS_DIR)) \
+		   smolwebui=$(abspath $(SMOLWEBUI_DIR)) \
+		   smolmqtt=$(abspath $(SMOLMQTT_DIR)) \
+		   landiskfuntime=$(CURDIR)
+
 # The root itself: smolutils' tar with ROOT_EXTRA appended, made into an erofs.
 # tar --append rather than unpack-and-rebuild so that what tarwak recorded -
 # ownership, modes, the security.capability xattr ping needs - survives a build
 # by an ordinary user. -P because the members are absolute ("/bin/ls").
 $(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
-		$(CONFIG_MK) | $(O)
+		tools/stamp.py $(CONFIG_MK) | $(O)
 	$(Q)rm -rf $(O)/rootstage
 	$(Q)mkdir -p $(O)/rootstage
 	@for pair in $(ROOT_EXTRA); do \
@@ -468,7 +492,17 @@ $(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 		printf '  root:    + %s\n' $$t; \
 		tar -APf $(abspath $@).tar $$t || exit 1; \
 	done
-	$(Q)if [ -n "$(strip $(ROOT_EXTRA))" ]; then \
+	@# After the component tarballs and before the extras, so that it can
+	@# hash everything the components put in and still be one of the files
+	@# in the root itself.
+	$(Q)if [ -n "$(strip $(STAMP))" ]; then \
+		mkdir -p $(O)/rootstage/$$(dirname $(STAMP) | sed 's|^/||') && \
+		python3 -I tools/stamp.py --out $(O)/rootstage/$(patsubst /%,%,$(STAMP)) \
+			--boards '$(BOARDS)' --tar $(abspath $@).tar \
+			$(addprefix --component ,$(STAMP_COMPONENTS)) && \
+		chmod 0444 $(O)/rootstage/$(patsubst /%,%,$(STAMP)) || exit 1; \
+	fi
+	$(Q)if [ -n "$(strip $(ROOT_EXTRA))$(strip $(STAMP))" ]; then \
 		(cd $(O)/rootstage && find . -type f -printf '%P\n') | \
 		tar -P --append -f $(abspath $@).tar -C $(O)/rootstage \
 			--owner=root --group=root --transform 's|^|/|' -T -; \

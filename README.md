@@ -249,6 +249,47 @@ reserved memory" - so load to `0x8e900000`.
   `landisk_usl5p_defconfig` asks for 0x40000; the measured high water mark is
   0x21e90.
 
+## What a root says about itself
+
+Every root carries `/etc/version`: the commit of each component that went
+into it, and the sha256 of every file.
+
+```
+boards   hdl usl5p
+sources  2026-11-18
+
+# component       commit   state     branch
+smolutils         bd134c1  clean     origin/master
+smolbus           aacc900  clean     intern-registry-race-20261025
+smolwebui         c796d56  clean     intern-console-20261118
+smolmqtt          602b99a  clean     master
+landiskfuntime    0a1b2c3  clean     main
+
+3f2a...  /bin/beacon
+...
+```
+
+Without it a box cannot be asked what it is running: these roots are
+read-only, have no package manager and until now had no `/etc` at all.
+Working it out afterwards means rebuilding candidate trees of every
+component and comparing binary hashes until something matches, which on
+the USL-5P took four builds to establish that its smolutils was master as
+of three weeks earlier. Now `cat /etc/version` answers it, and
+`sha256sum /bin/ls` can be checked against the list.
+
+There is **no build timestamp in it on purpose**. A wall clock would make
+the root different on every build of the same sources, and it is exactly
+that byte-for-byte reproducibility which made the unlabelled root
+identifiable in the first place; `sources` is the newest component commit
+date instead. `state` says `modified` when a component was built from a
+tree with uncommitted changes, which is the one thing that makes a commit
+a lie.
+
+Only what is in the root is listed. The kernel and U-Boot are on the boot
+partition and say what they are themselves - `/proc/version` carries the
+kernel's git describe, and U-Boot prints its version at every start.
+`STAMP=` empty leaves the file out.
+
 ## Starting things on the box
 
 The root is read only and smolsh has no `&`, so nothing starts a background
