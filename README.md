@@ -26,34 +26,47 @@ binaries (Debian's `gcc-sh4-linux-gnu` will do), and on the host:
 `e2fsprogs` (`mke2fs`, `e2fsck`, `debugfs`), `erofs-utils` (`mkfs.erofs`),
 `gzip`, `python3`.
 
-Three trees, by default checkouts beside this one:
+The trees an image is built from, and the commit of each, are in
+`landiskfuntime.repos`. `make import` clones them into `./src` and puts each
+on its pin; `make check`, which every build runs, stops if a tree is on the
+wrong commit or has changes in it (`PINS=warn` to build anyway). A pin is a
+branch when everything needed is on that branch, and a commit until it is.
 
-* **`../u-boot`** - with the LANDISK port: the SPL carrying the boot stub the
+* **`src/u-boot`** - with the LANDISK port: the SPL carrying the boot stub the
   ROM jumps to, `landisk_defconfig` and `landisk_usl5p_defconfig`. The USL-5P
   needs the `ide` driver's devicetree binding as well, without which U-Boot
   binds no IDE device at all and never sees the CompactFlash.
-* **`../linux`** - with `landisk_defconfig`. One kernel serves both boards:
+* **`src/linux`** - with `landisk_defconfig`. One kernel serves both boards:
   the LANDISK is a legacy SH board with no devicetree to match a model to, and
-  the defconfig has both the PCI IDE controller and the CF window in it.
-* **`../smolwebui`** and **`../smolbus`** - the box's web interface and the
+  the defconfig has both the PCI IDE controller and the CF window in it. The
+  root's build takes two things from this repository by `git archive`, with
+  no checkout and no kernel build: the UAPI headers at the kernel's pin, and
+  nolibc at a pin of its own (the `nolibc:` section of the manifest says
+  why). So `make import LINUX_CHECKOUT=no LINUX_REFERENCE=<a linux clone>`
+  is enough for everything but `make kernel`, and costs kilobytes.
+* **`src/smolwebui`** and **`src/smolbus`** - the box's web interface and the
   message bus under it. `make smolwebui` builds both for sh4 and the root
   takes the tarwak tarballs their builds produce, whole: they already have
   the paths and the modes right, so there is nothing to restage. Set
   `SMOLWEBUI_DIR` empty for a card without them.
-* **`../smolutils`** - the root filesystem, built here rather than taken as a
-  file somebody made earlier. Its build also wants `../nolibc-extensions` and
-  `../tarwak`. Anything else that should be in the root goes in `ROOT_EXTRA`:
-  the root is read only and there is no package manager, so that list is the
-  only way a program gets onto a box.
+* **`src/smolmqtt`** - serial2mqtt and the other bridges, which the USL-5P
+  needs to carry the other boards' consoles.
+* **`src/smolutils`** - the root filesystem, built here rather than taken as a
+  file somebody made earlier, with `src/nolibc-extensions` and `src/tarwak`
+  (built with meson the first time). Anything else that should be in the
+  root goes in `ROOT_EXTRA`: the root is read only and there is no package
+  manager, so that list is the only way a program gets onto a box.
 
-`make fetch` will clone or update the three for you; a tree that is already
-there is fetched but never moved, since it may have your work in it.
+Any of them can be pointed at a tree of your own in `config.mk`.
+`make import` only ever touches `./src`; a tree elsewhere is checked against
+its pin and never moved.
 
 ## Building
 
 ```
 cp config.mk.example config.mk
 $EDITOR config.mk
+make import         # the trees, at their pins, into ./src
 make check          # toolchain, trees and host tools, before anything slow
 make world          # kernel, both U-Boots, both images
 ```

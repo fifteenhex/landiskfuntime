@@ -14,9 +14,10 @@
 # Both boot the same way and to the same place: ROM -> SPL -> U-Boot -> kernel
 # with an erofs initrd, up to a shell on the serial console. See README.md.
 #
-# Copy config.mk.example to config.mk and point it at your trees first;
-# `make world` then builds everything, and `make` on its own assembles the
-# images out of what is already built.
+# Copy config.mk.example to config.mk and set the toolchain, then `make
+# import` for the trees landiskfuntime.repos pins; `make world` then builds
+# everything, and `make` on its own assembles the images out of what is
+# already built.
 
 -include config.mk
 
@@ -44,19 +45,27 @@ CONFIG_MK = $(wildcard config.mk) Makefile
 CROSS_COMPILE ?=
 
 # ------------------------------------------------------------------- pieces
-# Checkouts, by default beside this one, which is how the smol* projects find
-# each other: nothing is installed anywhere and there is no pkg-config, just
-# paths. `make fetch` can clone them for you.
-UBOOT_SRC     ?= ../u-boot
-KERNEL_SRC    ?= ../linux
-SMOLUTILS_DIR ?= ../smolutils
+# Checkouts, by default under ./src where `make import` puts them, at the
+# commits landiskfuntime.repos pins. Point any of them at a tree of your own
+# in config.mk; `make pins` (run by `make check`, so by every build) says
+# whether that tree is on its pin.
+SRC ?= src
+UBOOT_SRC     ?= $(SRC)/u-boot
+KERNEL_SRC    ?= $(SRC)/linux
+SMOLUTILS_DIR ?= $(SRC)/smolutils
 
-# smolutils' build wants these; the kernel tree has both if nothing else does.
-UAPIDIR      ?= $(KERNEL_OUT)/uapi/include
-NOLIBCDIR    ?= $(KERNEL_SRC)/tools/include/nolibc
-NOLIBCEXTDIR ?= ../nolibc-extensions
-# tarwak lays the rootfs out; smolutils' build errors without it.
-TARWAK       ?= ../tarwak/build/tarwak
+# smolutils' build wants these. Both come out of the kernel's repository by
+# git archive, at their pins, so the root needs no kernel checkout and no
+# kernel build: the UAPI headers at the kernel's own pin, and nolibc at
+# landiskfuntime.repos' separate nolibc pin. Set either in config.mk to use
+# something else; the build then says it is not using the pinned one.
+UAPIDIR      ?= $(O)/uapi/include
+NOLIBCDIR    ?= $(O)/nolibc
+NOLIBCEXTDIR ?= $(SRC)/nolibc-extensions
+# tarwak lays the rootfs out; smolutils' build errors without it. Built in
+# its own tree with meson if it is not there.
+TARWAK_DIR   ?= $(SRC)/tarwak
+TARWAK       ?= $(TARWAK_DIR)/build/tarwak
 
 # ------------------------------------------------------------------- kernel
 # One kernel for both boards: the LANDISK is a legacy SH board, so there is no
@@ -118,11 +127,11 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 # broker - which on this box means whatever ends up driving the USB serial
 # converters it hosts.
 #
-# Both come from checkouts beside this one and go into the root as the tarwak
+# Both come from checkouts under SRC and go into the root as the tarwak
 # tarballs their own builds produce, so the paths and modes are theirs rather
 # than something guessed here. Set SMOLWEBUI_DIR empty for a card without it.
-SMOLWEBUI_DIR ?= ../smolwebui
-SMOLBUS_DIR   ?= ../smolbus
+SMOLWEBUI_DIR ?= $(SRC)/smolwebui
+SMOLBUS_DIR   ?= $(SRC)/smolbus
 
 # smolmqtt: the MQTT client and the little bridges over it. serial2mqtt is why
 # this is not optional on the USL-5P - that box hosts the serial consoles of
@@ -135,7 +144,7 @@ SMOLBUS_DIR   ?= ../smolbus
 #
 # It is no longer separable from SMOLWEBUI_DIR either: smolwebui_console, which
 # puts those same consoles on the web page, is built against smolmqtt.
-SMOLMQTT_DIR  ?= ../smolmqtt
+SMOLMQTT_DIR  ?= $(SRC)/smolmqtt
 
 # How every smol* project here is built: one arch, one toolchain, and paths to
 # the siblings. NOPIE because upstream nolibc cannot self-relocate yet.
@@ -154,7 +163,7 @@ ROOT_TARS += $(O)/smolmqtt.$(SMOL_CPU).tar
 endif
 
 .PHONY: smolwebui
-smolwebui: check
+smolwebui: check nolibc uapi
 	@[ -d "$(SMOLBUS_DIR)" ] || { \
 		echo "no smolbus checkout at $(SMOLBUS_DIR); it carries the"; \
 		echo "messages between the server and the programs with pages."; \
@@ -170,7 +179,7 @@ smolwebui: check
 		smolwebui.$(SMOL_CPU).tar
 
 .PHONY: smolmqtt
-smolmqtt: check
+smolmqtt: check nolibc uapi
 	@[ -d "$(SMOLMQTT_DIR)" ] || { \
 		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); serial2mqtt is in"; \
 		echo "it, and the USL-5P carries the other boards' consoles."; \
@@ -346,7 +355,7 @@ BOOT_EXTRA ?=
 
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
-	smolutils check fetch clean help
+	smolutils check import pins nolibc uapi clean help
 
 all: cards
 
@@ -372,18 +381,104 @@ check:
 		echo "landiskfuntime: not configured; missing: $(MISSING)"; \
 		echo "copy config.mk.example to config.mk and fill it in"; \
 		exit 1; fi
-	@for d in $(UBOOT_SRC) $(KERNEL_SRC) $(SMOLUTILS_DIR); do \
-		[ -d "$$d" ] || { echo "landiskfuntime: no checkout at $$d"; \
-			echo "(set it in config.mk, or try 'make fetch')"; exit 1; }; done
 	@command -v $(CROSS_COMPILE)gcc >/dev/null || { \
 		echo "landiskfuntime: no $(CROSS_COMPILE)gcc on PATH"; exit 1; }
 	@for t in mke2fs e2fsck debugfs mkfs.erofs; do \
 		command -v $$t >/dev/null || PATH=$$PATH:/sbin:/usr/sbin command -v $$t >/dev/null || { \
 			echo "landiskfuntime: $$t is not installed"; exit 1; }; done
+	$(Q)$(MAKE) --no-print-directory pins
 	@echo "  ok:      toolchain $(CROSS_COMPILE)gcc, trees and host tools are there"
+
+# ------------------------------------------------------------------- sources
+# landiskfuntime.repos says what every image is built from; tools/repos.py
+# reads it. See the top of that file for what a pin is and when to move one.
+#
+# REPOS_BASE replaces /workspace/git at the front of every URL in it.
+# LINUX_REFERENCE is an existing linux repository to borrow objects from, so
+# the clone is not gigabytes. LINUX_CHECKOUT=no clones the kernel's objects
+# without checking a tree out, which is all the root needs (nolibc and the
+# UAPI headers come out by git archive); `make kernel` needs the checkout,
+# and LINUX_CHECKOUT=yes makes one. Left empty, a new clone gets a tree and
+# an objects-only one stays objects-only.
+REPOS_BASE      ?=
+LINUX_REFERENCE ?=
+LINUX_CHECKOUT  ?=
+REPOS = python3 -I tools/repos.py $(if $(REPOS_BASE),--base $(REPOS_BASE))
+
+# Only ever touches trees under SRC, and only the ones the build will use: a
+# tree config.mk points somewhere else is somebody's, checked by `make pins`
+# but never moved, and is not cloned here either.
+import:
+	$(REPOS) import --src $(SRC) \
+		$(if $(LINUX_REFERENCE),--reference $(LINUX_REFERENCE)) \
+		$(if $(filter no,$(LINUX_CHECKOUT)),--no-checkout linux) \
+		$(if $(filter yes,$(LINUX_CHECKOUT)),--checkout linux) \
+		$(TREES)
+
+# Which tree the build takes each manifest entry from. import clones only the
+# ones that are under SRC; pins checks all of them.
+TREES = u-boot=$(UBOOT_SRC) linux=$(KERNEL_SRC) smolutils=$(SMOLUTILS_DIR) \
+	smolbus=$(if $(SMOLWEBUI_DIR),$(SMOLBUS_DIR)) \
+	smolwebui=$(SMOLWEBUI_DIR) smolmqtt=$(SMOLMQTT_DIR) \
+	nolibc-extensions=$(NOLIBCEXTDIR) tarwak=$(TARWAK_DIR)
+
+# Every tree the build uses against its pin. A tree on the wrong commit, or
+# with uncommitted changes, stops the build; PINS=warn lets it go on. A tree
+# set empty in config.mk (SMOLWEBUI_DIR, SMOLMQTT_DIR) is not built and not
+# checked. For the kernel only the commits are checked here, since the root
+# needs nothing else of it; `make kernel` checks the tree.
+PINS ?= strict
+pins:
+	$(Q)$(REPOS) pins $(if $(filter warn,$(PINS)),--warn) \
+		$(filter-out linux=%,$(TREES)) --commit-only linux=$(KERNEL_SRC)
+
+# nolibc and the UAPI headers, out of the kernel's repository at their pins.
+# Each is redone only when its pin moves (the pin is written beside it), and
+# neither is touched when config.mk points NOLIBCDIR or UAPIDIR elsewhere.
+NOLIBC_OUT = $(abspath $(O))/nolibc
+UAPI_OUT   = $(abspath $(O))/uapi
+
+nolibc: | $(O)
+	$(Q)if [ "$(abspath $(NOLIBCDIR))" != "$(NOLIBC_OUT)" ]; then \
+		echo "  nolibc:  NOLIBCDIR=$(NOLIBCDIR), not the pinned nolibc"; \
+	else \
+		$(REPOS) nolibc --git $(KERNEL_SRC) --out $(NOLIBC_OUT); \
+	fi
+
+# headers_install needs the kernel's build machinery but none of its sources
+# outside these paths: 74 MB out of the archive, against gigabytes for a
+# checkout, and no compiler run.
+UAPI_PATHS = Makefile Kbuild Kconfig scripts include arch/sh usr \
+	tools/include tools/arch/sh
+
+uapi: | $(O)
+	$(Q)if [ "$(abspath $(UAPIDIR))" != "$(UAPI_OUT)/include" ]; then \
+		echo "  uapi:    UAPIDIR=$(UAPIDIR), not the pinned kernel's headers"; \
+		exit 0; \
+	fi; \
+	pin=$$($(REPOS) version linux) || exit 1; \
+	[ "$$(cat $(UAPI_OUT)/.pin 2>/dev/null)" != "$$pin" ] || exit 0; \
+	rm -rf $(O)/uapi-src $(O)/uapi-build $(UAPI_OUT) && \
+	mkdir -p $(O)/uapi-src && \
+	{ git -C $(KERNEL_SRC) archive $$pin $(UAPI_PATHS) | \
+		tar -x -C $(O)/uapi-src; } && \
+	$(MAKE) -s -C $(O)/uapi-src ARCH=sh CROSS_COMPILE=$(CROSS_COMPILE) \
+		O=$(abspath $(O))/uapi-build INSTALL_HDR_PATH=$(UAPI_OUT) \
+		headers_install && \
+	echo $$pin > $(UAPI_OUT)/.pin && \
+	rm -rf $(O)/uapi-src $(O)/uapi-build && \
+	echo "  uapi:    $(UAPI_OUT) from linux $$(echo $$pin | cut -c1-12)"
+
+# Built in its own tree, as its README says; only when TARWAK is the binary
+# that build makes, since a TARWAK set to something else is not ours to build.
+$(TARWAK_DIR)/build/tarwak:
+	$(Q)[ -d $(TARWAK_DIR)/build ] || meson setup $(TARWAK_DIR)/build $(TARWAK_DIR) >/dev/null
+	$(Q)meson compile -C $(TARWAK_DIR)/build >/dev/null
+	@echo "  tarwak:  $@"
 
 # ------------------------------------------------------------------- kernel
 kernel: check
+	$(Q)$(REPOS) pins linux=$(KERNEL_SRC)
 	$(KERNEL_MAKE) $(KDEFCONFIG)
 	$(KERNEL_MAKE) -j$(J) zImage
 	$(KERNEL_MAKE) INSTALL_HDR_PATH=$(KERNEL_OUT)/uapi headers_install
@@ -419,7 +514,7 @@ endef
 $(foreach b,$(BOARDS),$(eval $(call uboot_rule,$(b))))
 
 # --------------------------------------------------------------- smolutils
-smolutils: check
+smolutils: check nolibc uapi $(TARWAK)
 	@[ -x "$(TARWAK)" ] || { \
 		echo "no tarwak at $(TARWAK); smolutils' build needs it."; \
 		echo "set TARWAK in config.mk"; exit 1; }
@@ -601,42 +696,6 @@ $(ZIMAGE):
 	@echo "$@ is not built yet - run 'make kernel' (or 'make world')"
 	@exit 1
 
-# -------------------------------------------------------------------- fetch
-# Clone or update the three trees this builds from. The default remotes are
-# the local bare repositories on this machine; point them somewhere else in
-# config.mk, which is also where to put a branch other than master.
-UBOOT_REPO     ?= /workspace/git/u-boot.git
-UBOOT_REF      ?= master
-KERNEL_REPO    ?= /workspace/git/linux.git
-KERNEL_REF     ?= master
-SMOLUTILS_REPO ?= /workspace/git/smolutils.git
-SMOLUTILS_REF  ?= master
-
-# A kernel clone is gigabytes; --reference shares the objects with a clone that
-# is already on the machine, if LINUX_REFERENCE points at one.
-LINUX_REFERENCE ?=
-
-# A tree that is already here is fetched but not moved: it may have somebody's
-# work in it, and this is a build system, not a checkout manager. It says what
-# the tree is on so a surprise is visible.
-define fetch_one
-	@if [ -d "$(1)/.git" ]; then \
-		echo "  fetch:   $(1) <- $(2) $(3)"; \
-		git -C "$(1)" fetch -q "$(2)" "$(3)" || exit 1; \
-		echo "           tree is on $$$$(git -C "$(1)" describe --all --dirty --always); FETCH_HEAD is $$$$(git -C "$(1)" rev-parse --short FETCH_HEAD)"; \
-		echo "           checkout left alone; 'git -C $(1) checkout $(3)' to move it"; \
-	else \
-		echo "  clone:   $(2) $(3) -> $(1)"; \
-		git clone $(4) --branch "$(3)" "$(2)" "$(1)"; \
-	fi
-
-endef
-
-fetch:
-	$(call fetch_one,$(UBOOT_SRC),$(UBOOT_REPO),$(UBOOT_REF),)
-	$(call fetch_one,$(KERNEL_SRC),$(KERNEL_REPO),$(KERNEL_REF),$(if $(LINUX_REFERENCE),--reference $(LINUX_REFERENCE),))
-	$(call fetch_one,$(SMOLUTILS_DIR),$(SMOLUTILS_REPO),$(SMOLUTILS_REF),)
-
 # --------------------------------------------------------------------- qemu
 # A smoke test for an image without a board: QEMU's r2d is a different machine
 # with the same CPU, and the fake ROM in landisk/qemu-ipl answers the trapa
@@ -677,8 +736,9 @@ help:
 	@echo "make smolutils  build the root filesystem"
 	@echo "make smolwebui  build the web interface and the bus it uses"
 	@echo "make smolmqtt   build serial2mqtt and the other MQTT bridges"
-	@echo "make fetch      clone or update the trees in UBOOT_SRC, KERNEL_SRC,"
-	@echo "                SMOLUTILS_DIR"
+	@echo "make import     clone into $(SRC) what is not there, and put every tree"
+	@echo "                there on its pin in landiskfuntime.repos"
+	@echo "make pins       whether the trees the build uses are on their pins"
 	@echo "make qemu-hdl   boot an image under QEMU as far as the U-Boot"
 	@echo "make qemu-usl5p prompt, with no board (needs FAKEIPL_BIN)"
 	@echo "make check      check the configuration before building anything"

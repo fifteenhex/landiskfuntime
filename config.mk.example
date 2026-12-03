@@ -9,26 +9,20 @@
 CROSS_COMPILE = /workspace/home/dev/toolchains/gcc-16.2.0-nolibc/sh4-linux/bin/sh4-linux-
 
 # ------------------------------------------------------------------- pieces
-# The three trees an image is made of. They default to checkouts beside this
-# one (../u-boot, ../linux, ../smolutils), which is how the smol* projects find
-# each other; set them when yours are elsewhere.
-#
-# U-Boot needs the LANDISK port: the SPL with the boot stub the ROM jumps to,
-# and - for the USL-5P - landisk_usl5p_defconfig and the ide driver's
-# devicetree binding, without which U-Boot never sees the CompactFlash.
-UBOOT_SRC     = /workspace/src/u-boot-landisk
-KERNEL_SRC    = /workspace/src/linux-landisk
-SMOLUTILS_DIR = /workspace/src/smolutils
+# Every tree defaults to src/<name>, where `make import` clones it at the
+# commit landiskfuntime.repos pins. Set one here only to build from a tree of
+# your own; `make check` then says whether it is on its pin.
+#UBOOT_SRC     = /workspace/src/u-boot-landisk
+#KERNEL_SRC    = /workspace/src/linux-landisk
+#SMOLUTILS_DIR = /workspace/src/smolutils
+#NOLIBCEXTDIR  = /workspace/src/nolibc-extensions
+#TARWAK_DIR    = /workspace/src/tarwak
 
-# What smolutils is built against. UAPIDIR defaults to the headers `make
-# kernel` installs, NOLIBCDIR to the kernel tree's own copy of nolibc; set
-# them when you want a different one than the kernel going on the card.
+# What smolutils is built against. Both default to an export from the kernel's
+# repository at their pins (the UAPI headers at the kernel's, nolibc at its
+# own); set them only to build against something else.
 #UAPIDIR      = /workspace/home/dev/obj/linux-sh-headers/usr/include
 #NOLIBCDIR    = /workspace/home/dev/obj/nolibc-staticpie-20260829
-NOLIBCEXTDIR  = /workspace/src/nolibc-extensions
-
-# tarwak lays the rootfs out; smolutils' build errors without it.
-TARWAK = /workspace/src/tarwak/build/tarwak
 
 # The web interface and the bus it talks over, which go into the root as the
 # tarballs their own builds produce. smolbus_broker carries the messages,
@@ -156,17 +150,18 @@ SMOLMQTT_DIR  = /workspace/src/smolmqtt
 #	boot/zImage-old=/tmp/zImage.known-good \
 #	lib/modules/snd-soc-fsi.ko=/tmp/snd-soc-fsi.ko
 
-# ------------------------------------------------------------------- make fetch
-# Where `make fetch` clones from. The defaults are this machine's bare
-# repositories; the LANDISK work is not upstream, so these are the only places
-# it is.
-#UBOOT_REPO     = /workspace/git/u-boot.git
-#UBOOT_REF      = intern-usl5p-cf-20261023
-#KERNEL_REPO    = /workspace/git/linux.git
-#KERNEL_REF     = intern-landisk-cf-20261023
-#SMOLUTILS_REPO = /workspace/git/smolutils.git
-#SMOLUTILS_REF  = master
+# ------------------------------------------------------------------ make import
+# The manifest's URLs are this machine's bare repositories, since most of the
+# pinned commits are nowhere else yet. REPOS_BASE replaces /workspace/git at
+# the front of each.
+#REPOS_BASE = https://github.com/fifteenhex
 #
 # A kernel clone is gigabytes. Point this at a clone that is already here and
-# the new one shares its objects.
+# the new one borrows its objects. LINUX_CHECKOUT=no stops at the objects,
+# which is all a root needs; `make kernel` needs LINUX_CHECKOUT=yes.
 #LINUX_REFERENCE = /workspace/git/linux.git
+#LINUX_CHECKOUT  = no
+#
+# A tree on the wrong commit, or with changes in it, stops the build. warn
+# reports it and goes on.
+#PINS = warn
