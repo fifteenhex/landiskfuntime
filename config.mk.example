@@ -53,7 +53,7 @@
 #J = 8
 
 # -------------------------------------------------------------------- qemu
-# `make qemu-usl5p` boots an image to the U-Boot prompt with no board: QEMU's
-# r2d and the fake ROM from landisk/qemu-ipl.
+# `make qemu-check` boots a card to the U-Boot prompt with no board: QEMU's
+# r2d (any qemu-system-sh4) and the fake ROM in tools/qemu-ipl, which is
+# built from source.
 #QEMU        = /workspace/home/dev/obj/qemu-sh4/qemu-system-sh4
-#FAKEIPL_BIN = /workspace/files/landisk/qemu-ipl/fakeipl.bin

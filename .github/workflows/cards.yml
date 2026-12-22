@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Build every box's card from this repository alone, check that a second
-# clean build is the same bytes, and keep the release as an artifact.
+# Build every box's card from this repository alone, boot it under QEMU as
+# far as the command line it would give the kernel, and keep the release as
+# an artifact.
 #
 # Everything comes from the repository: the toolchain from kernel.org by the
 # sha256 the Makefile pins (`make toolchain`), the sources at the commits in
@@ -9,9 +10,10 @@
 # exported from its pin and built out of tree (`make kernel`), and each box's
 # settings from boxes/. ci/config.mk only says where things go on a runner.
 #
-# NOT YET RUNNABLE AS IS: most of the locked commits are on intern-* branches
-# that exist in the build VM's mirrors and not yet on GitHub. Once they are
-# published this runs unchanged.
+# NOT YET RUNNABLE AS IS: the locked commits are on the bench's gitolite,
+# which a GitHub runner cannot reach, and most are on intern-* branches not
+# published to GitHub. Publish them and this runs, from GitHub by default or
+# from wherever the REPOS_BASE repository variable points.
 #
 # Repositories that are not public: put a token with read access in the
 # SMOL_CI_TOKEN secret and the clones below use it.
@@ -41,7 +43,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libssl-dev device-tree-compiler python3-dev \
             python3-setuptools swig uuid-dev erofs-utils e2fsprogs \
-            meson ninja-build curl
+            meson ninja-build curl qemu-system-misc
 
       - name: The token for private repositories
         env:
@@ -55,7 +57,7 @@ jobs:
         run: cp ci/config.mk config.mk && make toolchain
 
       - name: Sources, at the commits in the lock
-        run: make import REPOS_BASE=https://github.com/fifteenhex LINUX_CHECKOUT=no
+        run: make import REPOS_BASE=${{ vars.REPOS_BASE || 'https://github.com/fifteenhex' }} LINUX_CHECKOUT=no
 
       - name: Cache the kernel by its locked commit
         id: kcache
@@ -68,8 +70,8 @@ jobs:
         if: steps.kcache.outputs.cache-hit != 'true'
         run: make kernel
 
-      - name: The card, twice from clean, compared
-        run: make BOX=${{ matrix.box }} repro-check
+      - name: The card, and booted under QEMU as far as its command line
+        run: make BOX=${{ matrix.box }} uboot-usl5p cards qemu-check
 
       - name: Release
         run: |

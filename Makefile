@@ -470,7 +470,7 @@ FORCE:
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
 	smolutils check import update lock pins nolibc uapi release repro-check \
-	toolchain toolchain-verify qemu-check \
+	toolchain toolchain-verify qemu-check host-info \
 	clean help
 
 all: cards
@@ -955,9 +955,16 @@ release: cards
 	  echo; echo "# what built it"; \
 	  echo "compiler          $$($(CROSS_COMPILE)gcc --version | head -1), sha256 $$(sha256sum < $$(command -v $(CROSS_COMPILE)gcc) | cut -d' ' -f1)"; \
 	  echo "mkfs.erofs        $$(mkfs.erofs -V 2>&1 | head -1)"; \
+	  echo; echo "# the build host (tools/hostinfo.sh; compare BUILD-HOST)"; \
+	  sh tools/hostinfo.sh; \
 	} > $$d/MANIFEST && \
 	(cd $$d && sha256sum $$img.gz MANIFEST > SHA256SUMS) && \
 	echo "  release: $$d" && cat $$d/MANIFEST
+
+# What the build host is: see BUILD-HOST, which is this on the last host known
+# to build every card.
+host-info:
+	@sh tools/hostinfo.sh
 
 # ------------------------------------------------------------- repro-check
 # Build a box's card twice from clean, in two fresh output directories, and
@@ -1000,12 +1007,15 @@ repro-check:
 # nowhere near the LANDISK's, so U-Boot proper finds no disk and the kernel on
 # the image is never loaded.
 QEMU        ?= qemu-system-sh4
-FAKEIPL_BIN ?=
+# The fake ROM, built from tools/qemu-ipl with the pinned toolchain.
+FAKEIPL_BIN ?= $(O)/qemu-ipl/fakeipl.bin
 
-qemu-%: $(BOXO)/%.img
-	@[ -n "$(FAKEIPL_BIN)" ] || { \
-		echo "set FAKEIPL_BIN to the fake IPL (landisk/qemu-ipl/fakeipl.bin)"; \
-		exit 1; }
+$(O)/qemu-ipl/fakeipl.bin: $(wildcard tools/qemu-ipl/*) | $(O)
+	$(Q)mkdir -p $(O)/qemu-ipl
+	$(Q)$(MAKE) -s -C tools/qemu-ipl CROSS_COMPILE=$(CROSS_COMPILE) OUT=$(abspath $(O))/qemu-ipl
+	@echo "  qemu:    $@, the fake ROM"
+
+qemu-%: $(BOXO)/%.img $(FAKEIPL_BIN)
 	@truncate -s 16M $(BOXO)/fakeipl-flash.img
 	@dd if=$(FAKEIPL_BIN) of=$(BOXO)/fakeipl-flash.img conv=notrunc status=none
 	@echo "  qemu:    $*; expect ROM -> SPL -> U-Boot prompt. ctrl-a x to quit."
@@ -1021,9 +1031,7 @@ qemu-%: $(BOXO)/%.img
 QEMU_CHECK_MAC ?= 00:a0:b0:12:34:56
 QBOARD = $(or $(BOX_BOARD),usl5p)
 
-qemu-check: $(BOXO)/$(QBOARD).img $(BOXO)/u-boot-$(QBOARD).env
-	@[ -n "$(FAKEIPL_BIN)" ] || { \
-		echo "set FAKEIPL_BIN to the fake IPL (landisk/qemu-ipl/fakeipl.bin)"; exit 1; }
+qemu-check: $(BOXO)/$(QBOARD).img $(BOXO)/u-boot-$(QBOARD).env $(FAKEIPL_BIN)
 	$(Q)host=$(if $(HOSTNAME_MAC_$(QBOARD)),$(HOSTNAME_MAC_$(QBOARD))-$$(echo $(QEMU_CHECK_MAC) | cut -d: -f4-6 | tr -d :),$(HOSTNAME_$(QBOARD))); \
 	python3 -I tools/qemucheck.py --qemu $(QEMU) --fakeipl $(FAKEIPL_BIN) \
 		--image $(BOXO)/$(QBOARD).img --env $(BOXO)/u-boot-$(QBOARD).env \

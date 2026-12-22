@@ -113,6 +113,30 @@ The USL-5P's image ends with its last partition, about 34 MB, so the same
 image fits any card; `CARD_SECTORS_usl5p` pads it to a whole card for
 anybody who wants the rest zeroed.
 
+### Building it again in a few years
+
+Everything a card is made from is named in this repository and kept
+somewhere that is not the machine that built it:
+
+* the sources, at the commits in `landiskfuntime.lock`, all on the bench's
+  gitolite (the URLs in `landiskfuntime.repos`; `REPOS_BASE` points at a
+  mirror instead);
+* the cross compiler, by URL and sha256 (`make toolchain`); keep a copy of
+  the tarball with the releases, since kernel.org may not keep it forever;
+* every box's settings, in `boxes/`;
+* the fake ROM `make qemu-check` boots through, as source in
+  `tools/qemu-ipl/`;
+* the host that last built everything, in `BUILD-HOST`, and in each
+  release's `MANIFEST` the host and every commit that built that release.
+
+So `git clone`, `make toolchain import kernel`, then
+`make BOX=<box> uboot-usl5p cards qemu-check` is the whole of it. If a newer
+host will not build it, recreate the one in `BUILD-HOST`.
+
+The images are not guaranteed to be the same bytes as an old release, only
+to be built from the same sources the same way. `make repro-check` says
+whether two builds on one host come out identical, as a diagnostic.
+
 ## What is on an image
 
 The start of one is not ours to choose. SH-IPL+g, the ROM monitor in the
