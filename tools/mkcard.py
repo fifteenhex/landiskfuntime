@@ -42,6 +42,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fat  # noqa: E402
+
 SECTOR = 512
 MIB = 1 << 20
 PART_TABLE = 0x1be          # the four 16-byte entries in sector 0
@@ -140,7 +143,12 @@ def mkext4(img, sectors, root, label):
     run([tool("debugfs"), "-w", "-f", "-", img], input=script)
 
 
-def mkfat(img, sectors, root, label, bits):
+def mkfat(img, sectors, root, label, bits, hidden=0):
+    """FAT16 is written by tools/fat.py, which needs no host packages;
+    FAT32, which no board here uses, still goes through mtools."""
+    if bits == "16":
+        fat.write_fat16(img, sectors, root, label, hidden)
+        return
     with open(img, "wb") as f:
         f.truncate(sectors * SECTOR)
     run([tool("mkfs.vfat"), "-F", bits, "-n", label[:11], img])
@@ -227,6 +235,16 @@ def verify(path, spl, parts, files):
                     if open(out, "rb").read() != open(src, "rb").read():
                         sys.exit(f"verify: /{dest} differs from {src}")
                     os.unlink(out)
+            elif p.fs == "fat16":
+                # Read back by tools/fat.py's reader, which shares no code
+                # with its writer. fsck.fat as well, where it is installed.
+                if shutil.which("fsck.fat") or shutil.which(
+                        "fsck.fat", path="/sbin:/usr/sbin"):
+                    run([tool("fsck.fat"), "-n", img])
+                got = fat.read_fat(img)
+                for dest, src in files:
+                    if got.get(dest) != open(src, "rb").read():
+                        sys.exit(f"verify: /{dest} differs from {src}")
             elif p.fs.startswith("fat"):
                 if shutil.which("fsck.fat") or shutil.which(
                         "fsck.fat", path="/sbin:/usr/sbin"):
@@ -328,7 +346,7 @@ def main():
             if p.fs == "ext4":
                 mkext4(img, p.sectors, content, a.label)
             elif p.fs.startswith("fat"):
-                mkfat(img, p.sectors, content, a.label, p.fs[3:])
+                mkfat(img, p.sectors, content, a.label, p.fs[3:], p.start)
             else:
                 mkraw(img, p.sectors, p.source)
             images[i] = img
