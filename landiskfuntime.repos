@@ -34,7 +34,7 @@ repositories:
     type: git
     url: https://github.com/fifteenhex/linux.git
     mirror: ssh://gitolite3@192.168.3.2/linux.git
-    version: be4afc2d14e82b9c47dd26d35fdbb79cb39d3e44   # intern-landisk-20261222
+    version: 7a63e444b7131abaa2337a52e561c5b3f514b92a   # intern-landisk-20261222
   u-boot:               # SPL with the LANDISK boot stub, and U-Boot for both boards
     type: git
     url: https://github.com/fifteenhex/u-boot.git
@@ -80,4 +80,4 @@ repositories:
 nolibc:
   from: linux
   path: tools/include/nolibc
-  version: be4afc2d14e82b9c47dd26d35fdbb79cb39d3e44   # intern-landisk-20261222, as the kernel
+  version: 7a63e444b7131abaa2337a52e561c5b3f514b92a   # intern-landisk-20261222, as the kernel
