@@ -2,7 +2,7 @@
 # landiskfuntime.repos, written by `make lock`. Commit it with any
 # change to the manifest or to what the branches point at.
 u-boot             9cd63f7ab9adc07bbaeb744089d0e3051309b1ad  # pinned
-linux              7a63e444b7131abaa2337a52e561c5b3f514b92a  # pinned
+linux              cd3e748b9543b6efd8fb5140c60b44d41e2f47a7  # pinned
 smolutils          defe566b7ea24a15bf7386cc1c023ed6f9c48cd7  # master
 smolbus            e82fc6e7081abfcc2ae2e3076c826827d1f89cdb  # pinned
 smolwebui          c796d567f23a0c449ce9fa3b00a4eb9ce2f75167  # pinned
