@@ -40,7 +40,7 @@ repositories:
   smolbus:              # the bus smolwebui talks over
     type: git
     url: /workspace/git/smolbus.git
-    version: aacc9009261867705480a748d4d14cd99a17814c   # intern-registry-race-20261025
+    version: e82fc6e7081abfcc2ae2e3076c826827d1f89cdb   # intern-nolibcext-msghdr-20261222
   smolwebui:            # the web page, and the consoles on it
     type: git
     url: /workspace/git/smolwebui.git
@@ -49,10 +49,10 @@ repositories:
     type: git
     url: /workspace/git/smolmqtt.git
     version: master
-  nolibc-extensions:    # what nolibc does not have yet; main is too old for smold
+  nolibc-extensions:    # what nolibc does not have yet
     type: git
     url: /workspace/git/nolibc-extensions.git
-    version: b7cafb87c06a5ccfcf36dc3f582ddc726cae67e3   # intern-miyoo-math-20261012
+    version: main
   tarwak:               # lays the root out
     type: git
     url: /workspace/git/tarwak.git

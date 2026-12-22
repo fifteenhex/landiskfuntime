@@ -371,7 +371,9 @@ def main():
 
     args = ap.parse_args()
     m = parse(args.manifest)
-    if args.ignore_lock:
+    # lock writes the lock, so it reads the manifest alone: a manifest that
+    # has just moved a pin disagrees with the old lock, which is the point.
+    if args.ignore_lock or args.cmd == "lock":
         for repo in m["repositories"].values():
             repo["track"] = repo["version"]
     else:
