@@ -1,0 +1,11 @@
+# landiskfuntime.lock -- the exact commit of every entry in
+# landiskfuntime.repos, written by `make lock`. Commit it with any
+# change to the manifest or to what the branches point at.
+u-boot             16fa27945dc0d0c1f1bd7862256e7c452a6611f8  # pinned
+linux              1a75049507818a46cebc55431d88c23fc469c7e5  # pinned
+smolutils          defe566b7ea24a15bf7386cc1c023ed6f9c48cd7  # master
+smolbus            aacc9009261867705480a748d4d14cd99a17814c  # pinned
+smolwebui          c796d567f23a0c449ce9fa3b00a4eb9ce2f75167  # pinned
+smolmqtt           602b99a293529d2298c7bd164fab530af990842e  # master
+nolibc-extensions  b7cafb87c06a5ccfcf36dc3f582ddc726cae67e3  # pinned
+tarwak             fca9059733c89e50c73a81eb918e08dff491997d  # master

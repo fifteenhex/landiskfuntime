@@ -22,6 +22,30 @@
 -include config.mk
 
 O ?= out
+
+# ---------------------------------------------------------------------- boxes
+# A box is one physical board: which board it is, what it runs at boot, which
+# broker it talks to. config.mk says where things are on the machine that
+# builds; boxes/<name>.mk says what goes on one box's card, and is committed,
+# so that a card can be rebuilt from this repository alone.
+#
+#   make BOX=usl5p-9dc000           that box's image, in $(O)/usl5p-9dc000/
+#
+# What only that box has - its environment, its root, its image - is built in
+# BOXO, a directory of its own, so that two boxes never share a file whose
+# content differs between them (make would not notice the switch). What every
+# box of a board shares - the kernel, U-Boot, the component tarballs - stays
+# in O.
+BOX ?=
+ifneq ($(strip $(BOX)),)
+ifeq ($(wildcard boxes/$(BOX).mk),)
+$(error BOX=$(BOX): there is no boxes/$(BOX).mk; see boxes/README)
+endif
+include boxes/$(BOX).mk
+BOXO := $(O)/$(BOX)
+else
+BOXO := $(O)
+endif
 J ?= $(shell nproc)
 
 # V=1 to see the commands rather than one line per thing built.
@@ -37,12 +61,56 @@ BOARDS = hdl usl5p
 # root, what the environment says - without changing any file in it, so the
 # images have to depend on it. Same for this Makefile, which is where the
 # defaults live.
-CONFIG_MK = $(wildcard config.mk) Makefile
+CONFIG_MK = $(wildcard config.mk) Makefile $(if $(BOX),boxes/$(BOX).mk)
+
+# ------------------------------------------------------------ reproducibility
+# Everything that would otherwise put the time of the build into an image:
+# U-Boot's version string, smold's "smolutils init (<date>)", the kernel's
+# version, the FAT boot partition's timestamps. All take it from here, so the
+# same pins make the same bytes. It is the date of the last commit to move a
+# pin, which is the date the sources became what they are; set it in the
+# environment to override.
+ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
+SOURCE_DATE_EPOCH := $(shell git log -1 --format=%ct -- landiskfuntime.repos 2>/dev/null)
+endif
+export SOURCE_DATE_EPOCH
+
+# The kernel ignores SOURCE_DATE_EPOCH for its own version string, which it
+# takes verbatim from this, and stamps the build user and host into it too.
+KBUILD_BUILD_TIMESTAMP ?= $(shell LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH) 2>/dev/null)
+KBUILD_BUILD_USER      ?= landiskfuntime
+KBUILD_BUILD_HOST      ?= landiskfuntime
+# The "#1" in uname -v: a fresh tree has no counter and prints "#" alone, and a
+# reused one counts its own builds.
+KBUILD_BUILD_VERSION   ?= 1
+export KBUILD_BUILD_TIMESTAMP KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION
 
 # ---------------------------------------------------------------- toolchain
-# Any sh4 cross compiler that can build the kernel and link nolibc static
-# binaries. The kernel is built for SH-4 and runs on both boards.
-CROSS_COMPILE ?=
+# The compiler is part of what a card is built from, so it is pinned like the
+# sources: kernel.org's crosstool build of GCC and binutils with no libc,
+# which is all the kernel, U-Boot and nolibc need, fetched by `make toolchain`
+# and checked against TOOLCHAIN_SHA256. The tarball is kept in TOOLCHAIN_DIR,
+# so `make toolchain-verify` can say whether an installed compiler is still
+# byte for byte what it unpacked.
+#
+# TOOLCHAIN_SHA256 is the sha256 of the tarball this repository's cards have
+# been built with (16.2.0, as unpacked on the build VM). It has not yet been
+# compared with kernel.org's signed list,
+#   https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/16.2.0/sha256sums.asc
+# which is the thing to do when bumping it.
+TOOLCHAIN_VER    ?= 16.2.0
+TOOLCHAIN_TARGET ?= sh4-linux
+TOOLCHAIN_HOST   ?= x86_64
+TOOLCHAIN_SHA256 ?= 269bb001ec11eaceab1cef3ee1280eef4339679ea1353558939a51305d141de7
+TOOLCHAIN_DIR    ?= toolchain
+TOOLCHAIN_TAR     = $(TOOLCHAIN_HOST)-gcc-$(TOOLCHAIN_VER)-nolibc-$(TOOLCHAIN_TARGET).tar.gz
+TOOLCHAIN_URL     = https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/$(TOOLCHAIN_HOST)/$(TOOLCHAIN_VER)/$(TOOLCHAIN_TAR)
+TOOLCHAIN_ROOT    = $(abspath $(TOOLCHAIN_DIR))/gcc-$(TOOLCHAIN_VER)-nolibc/$(TOOLCHAIN_TARGET)
+
+# Point it somewhere else in config.mk and `make check` still insists on the
+# pinned version and target; only `make toolchain-verify` can say it is the
+# same build.
+CROSS_COMPILE ?= $(TOOLCHAIN_ROOT)/bin/$(TOOLCHAIN_TARGET)-
 
 # ------------------------------------------------------------------- pieces
 # Checkouts, by default under ./src where `make import` puts them, at the
@@ -70,14 +138,41 @@ TARWAK       ?= $(TARWAK_DIR)/build/tarwak
 # ------------------------------------------------------------------- kernel
 # One kernel for both boards: the LANDISK is a legacy SH board, so there is no
 # device tree to match to a model, and the CF window and the PCI IDE
-# controller are both in landisk_defconfig. Built out of tree by default, so
-# building here leaves KERNEL_SRC's own .config and objects alone.
-KDEFCONFIG ?= landisk_defconfig
-KERNEL_OUT ?= $(abspath $(O))/kernel
-ZIMAGE     ?= $(KERNEL_OUT)/arch/sh/boot/zImage
+# controller are both in landisk_defconfig.
+#
+# Built from the kernel pin and nothing else: the pinned commit is exported
+# from KERNEL_SRC's repository with git archive into KERNEL_TREE and built out
+# of tree in KERNEL_OUT, so KERNEL_SRC can be an objects-only clone, and
+# whatever its checkout says (another branch, local edits) cannot get in.
+# The zImage is then copied to $(O)/zImage, which is what goes on a card; the
+# tree and the objects can be thrown away, and on a machine short of disk both
+# belong somewhere temporary (config.mk).
+KDEFCONFIG  ?= landisk_defconfig
+KERNEL_TREE ?= $(abspath $(O))/linux-src
+KERNEL_OUT  ?= $(abspath $(O))/kernel
+ZIMAGE      ?= $(abspath $(O))/zImage
 
-KERNEL_MAKE = $(MAKE) -C $(KERNEL_SRC) ARCH=sh O=$(KERNEL_OUT) \
-	CROSS_COMPILE=$(CROSS_COMPILE)
+# Of every other architecture and of these subtrees the export takes only the
+# Kconfig, Makefile* and Kbuild files and the syscall tables (*.tbl, which
+# scripts/checksyscalls compares against x86's; fs/hostfs includes
+# arch/um/scripts/Makefile.rules), which
+# the configuration reads even when nothing in them is built (Kconfig follows
+# a `source` inside an `if ARM` all the same; crypto/Kconfig does that for
+# every architecture). They are
+# 800 MB of a 1450 MB tree and landisk_defconfig builds nothing in any of
+# them. If a configuration ever does, the build stops on a missing source
+# file; it cannot quietly build something different.
+KERNEL_STUB_DIRS ?= Documentation drivers/gpu drivers/media drivers/accel \
+	drivers/infiniband drivers/iio drivers/staging sound/soc sound/pci \
+	tools/perf tools/testing
+
+# The version a kernel reports, uname -r: 7.3.0-g<12 digits of the pin>, as a
+# kernel built in a git checkout says. An exported tree has no git for
+# setlocalversion to ask, so it is given here.
+KERNEL_LOCALVERSION ?= -g$(shell $(REPOS) version linux | cut -c1-12)
+
+KERNEL_MAKE = $(MAKE) -C $(KERNEL_TREE) ARCH=sh O=$(KERNEL_OUT) \
+	CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=$(KERNEL_LOCALVERSION)
 
 # ------------------------------------------------------------------- U-Boot
 # Per board, because the two differ in where the disk is: the defconfigs carry
@@ -212,16 +307,18 @@ $(eval $(call smol_tar_rule,smolmqtt,$(SMOLMQTT_DIR),smolmqtt))
 # partitions go behind it afterwards with fdisk.
 PART_MB_hdl   ?= 64
 PARTS_hdl     ?= ext4,$(PART_MB_hdl)M
-BOOT_FILES_hdl = u-boot.env=$(O)/u-boot-hdl.env \
+BOOT_FILES_hdl = u-boot.env=$(BOXO)/u-boot-hdl.env \
 		 boot/zImage=$(ZIMAGE) \
-		 boot/initrd.gz=$(O)/initrd.gz
-BOOT_DEPS_hdl  = $(O)/initrd.gz
+		 boot/initrd.gz=$(BOXO)/initrd.gz
+BOOT_DEPS_hdl  = $(BOXO)/initrd.gz
 CARD_ARGS_hdl ?=
 
-# The USL-5P's image is a whole CompactFlash card, so it is sized from the
-# card rather than the other way round - `blockdev --getsz /dev/sdX`, or
-# --getsize64 divided by 512. The default is the 64 MB card a stock USL-5P
-# ships with.
+# The USL-5P's image ends with its last partition, about 34 MB, so the same
+# image fits any card a USL-5P has: the stock 64 MB one and the 254 MB one in
+# the second box alike. Writing it leaves the rest of the card as it was,
+# which nothing reads. CARD_SECTORS_usl5p pads the image to a whole card
+# (`blockdev --getsz /dev/sdX`) for anybody who wants the tail zeroed too; it
+# is not a property of the build and no box file sets it.
 #
 # Its layout is A/B: a FAT partition with U-Boot, its environment and the
 # kernel on it - FAT because anything can write one, including the SPL, which
@@ -230,16 +327,16 @@ CARD_ARGS_hdl ?=
 # written into whichever one is not running, and ${rootdev} in u-boot.env says
 # which that is. The rest of the card is left unallocated: it is the owner's,
 # and a partition table that claims it would have to be rewritten to use it.
-CARD_SECTORS_usl5p ?= 125184
+CARD_SECTORS_usl5p ?=
 FAT_MB_usl5p       ?= 16
 ROOT_MB_usl5p      ?= 8
 PARTS_usl5p        ?= fat16,$(FAT_MB_usl5p)M \
-		      raw,$(ROOT_MB_usl5p)M,$(O)/rootfs.erofs \
-		      raw,$(ROOT_MB_usl5p)M,$(O)/rootfs.erofs
-BOOT_FILES_usl5p    = u-boot.env=$(O)/u-boot-usl5p.env \
+		      raw,$(ROOT_MB_usl5p)M,$(BOXO)/rootfs.erofs \
+		      raw,$(ROOT_MB_usl5p)M,$(BOXO)/rootfs.erofs
+BOOT_FILES_usl5p    = u-boot.env=$(BOXO)/u-boot-usl5p.env \
 		      boot/zImage=$(ZIMAGE)
-BOOT_DEPS_usl5p     = $(O)/rootfs.erofs
-CARD_ARGS_usl5p    ?= --card-sectors $(CARD_SECTORS_usl5p)
+BOOT_DEPS_usl5p     = $(BOXO)/rootfs.erofs
+CARD_ARGS_usl5p    ?= $(if $(CARD_SECTORS_usl5p),--card-sectors $(CARD_SECTORS_usl5p))
 
 # Partition 1 may not start below LBA 128 - that is inside the sectors the
 # SPL's boot stub reads. 2048 is the modern default and leaves room to spare.
@@ -370,14 +467,16 @@ BOOT_EXTRA ?=
 
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
-	smolutils check import pins nolibc uapi clean help
+	smolutils check import update lock pins nolibc uapi release repro-check \
+	toolchain toolchain-verify \
+	clean help
 
 all: cards
 
-cards: $(foreach b,$(BOARDS),$(O)/$(b).img)
+cards: $(if $(BOX),$(BOXO)/$(BOX_BOARD).img,$(foreach b,$(BOARDS),$(BOXO)/$(b).img))
 
-hdl:   $(O)/hdl.img
-usl5p: $(O)/usl5p.img
+hdl:   $(BOXO)/hdl.img
+usl5p: $(BOXO)/usl5p.img
 
 # Everything, in the order the pieces need. Recursive rather than a list of
 # prerequisites so that -j does not start a kernel build and a U-Boot build in
@@ -397,12 +496,43 @@ check:
 		echo "copy config.mk.example to config.mk and fill it in"; \
 		exit 1; fi
 	@command -v $(CROSS_COMPILE)gcc >/dev/null || { \
-		echo "landiskfuntime: no $(CROSS_COMPILE)gcc on PATH"; exit 1; }
+		echo "landiskfuntime: no $(CROSS_COMPILE)gcc; \`make toolchain\`"; exit 1; }
+	@v=$$($(CROSS_COMPILE)gcc -dumpversion) t=$$($(CROSS_COMPILE)gcc -dumpmachine); \
+	[ "$$v" = "$(TOOLCHAIN_VER)" ] && [ "$$t" = "$(TOOLCHAIN_TARGET)" ] || { \
+		echo "landiskfuntime: $(CROSS_COMPILE)gcc is $$v for $$t, and the pinned"; \
+		echo "  toolchain is $(TOOLCHAIN_VER) for $(TOOLCHAIN_TARGET); \`make toolchain\`"; exit 1; }
 	@for t in mke2fs e2fsck debugfs mkfs.erofs; do \
 		command -v $$t >/dev/null || PATH=$$PATH:/sbin:/usr/sbin command -v $$t >/dev/null || { \
 			echo "landiskfuntime: $$t is not installed"; exit 1; }; done
 	$(Q)$(MAKE) --no-print-directory pins
 	@echo "  ok:      toolchain $(CROSS_COMPILE)gcc, trees and host tools are there"
+
+toolchain:
+	$(Q)mkdir -p $(TOOLCHAIN_DIR)
+	$(Q)if [ ! -f $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR) ]; then \
+		echo "  fetch:   $(TOOLCHAIN_URL)"; \
+		curl -fL --retry 3 -o $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR).tmp $(TOOLCHAIN_URL) && \
+		mv $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR).tmp $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR) || exit 1; \
+	fi
+	$(Q)echo "$(TOOLCHAIN_SHA256)  $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR)" | sha256sum -c --quiet - || { \
+		echo "$(TOOLCHAIN_TAR) is not the pinned toolchain"; exit 1; }
+	$(Q)[ -x $(TOOLCHAIN_ROOT)/bin/$(TOOLCHAIN_TARGET)-gcc ] || \
+		tar -C $(TOOLCHAIN_DIR) -xzf $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR)
+	@echo "  ok:      toolchain $(TOOLCHAIN_ROOT)"
+
+# What the compiler is made of, compared with the pinned tarball member by
+# member. Hard links come out of tar -O empty and are skipped.
+TOOLCHAIN_VERIFY = bin/$(TOOLCHAIN_TARGET)-gcc bin/$(TOOLCHAIN_TARGET)-as \
+	bin/$(TOOLCHAIN_TARGET)-objcopy libexec/gcc/$(TOOLCHAIN_TARGET)/$(TOOLCHAIN_VER)/cc1 \
+	libexec/gcc/$(TOOLCHAIN_TARGET)/$(TOOLCHAIN_VER)/lto1
+toolchain-verify:
+	$(Q)echo "$(TOOLCHAIN_SHA256)  $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR)" | sha256sum -c --quiet - || exit 1
+	$(Q)root=$$(dirname $$(dirname $(CROSS_COMPILE)gcc)); bad=0; \
+	for f in $(TOOLCHAIN_VERIFY); do \
+		a=$$(tar -xOzf $(TOOLCHAIN_DIR)/$(TOOLCHAIN_TAR) gcc-$(TOOLCHAIN_VER)-nolibc/$(TOOLCHAIN_TARGET)/$$f | sha256sum | cut -d' ' -f1); \
+		b=$$(sha256sum < $$root/$$f | cut -d' ' -f1); \
+		if [ "$$a" = "$$b" ]; then echo "  same:    $$f"; else echo "  DIFFERS: $$f"; bad=1; fi; \
+	done; exit $$bad
 
 # ------------------------------------------------------------------- sources
 # landiskfuntime.repos says what every image is built from; tools/repos.py
@@ -429,6 +559,24 @@ import:
 		$(if $(filter no,$(LINUX_CHECKOUT)),--no-checkout linux) \
 		$(if $(filter yes,$(LINUX_CHECKOUT)),--checkout linux) \
 		$(TREES)
+
+# The lock: landiskfuntime.lock holds the exact commit of every entry, and
+# import, pins and everything built follow it. A branch in the manifest says
+# what to track; the lock says which commit of it this repository builds.
+#
+#   make update   every tree under SRC to its manifest version (a branch's
+#                 tip), then a new lock from them. Commit the lock.
+#   make lock     a new lock from the trees the build uses, as they are.
+update:
+	$(REPOS) --ignore-lock import --src $(SRC) \
+		$(if $(LINUX_REFERENCE),--reference $(LINUX_REFERENCE)) \
+		$(if $(filter no,$(LINUX_CHECKOUT)),--no-checkout linux) \
+		$(if $(filter yes,$(LINUX_CHECKOUT)),--checkout linux) \
+		$(TREES)
+	$(Q)$(MAKE) --no-print-directory lock
+
+lock:
+	$(Q)$(REPOS) lock $(TREES)
 
 # Which tree the build takes each manifest entry from. import clones only the
 # ones that are under SRC; pins checks all of them.
@@ -493,11 +641,26 @@ $(TARWAK_DIR)/build/tarwak:
 
 # ------------------------------------------------------------------- kernel
 kernel: check
-	$(Q)$(REPOS) pins linux=$(KERNEL_SRC)
+	$(Q)$(REPOS) pins --commit-only linux=$(KERNEL_SRC)
+	$(Q)pin=$$($(REPOS) version linux) || exit 1; \
+	if [ "$$(cat $(KERNEL_TREE)/.pin 2>/dev/null)" != "$$pin" ]; then \
+		echo "  kernel:  exporting linux $$(echo $$pin | cut -c1-12) to $(KERNEL_TREE)"; \
+		rm -rf $(KERNEL_TREE) $(KERNEL_OUT) && mkdir -p $(KERNEL_TREE) && \
+		arches=$$(git -C $(KERNEL_SRC) ls-tree -d --name-only $$pin arch/ | \
+			grep -v '^arch/sh$$') && \
+		{ git -C $(KERNEL_SRC) archive $$pin -- . \
+			$$(for d in $$arches $(KERNEL_STUB_DIRS); do echo ":!$$d"; done) | \
+			tar -x -C $(KERNEL_TREE); } && \
+		{ git -C $(KERNEL_SRC) ls-tree -r --name-only $$pin -- $$arches $(KERNEL_STUB_DIRS) | \
+			grep -E '(^|/)(Kconfig[^/]*|Makefile[^/]*|Kbuild|[^/]*\.tbl)$$' | \
+			xargs git -C $(KERNEL_SRC) archive $$pin -- | tar -x -C $(KERNEL_TREE); } && \
+		echo $$pin > $(KERNEL_TREE)/.pin || exit 1; \
+	fi
 	$(KERNEL_MAKE) $(KDEFCONFIG)
 	$(KERNEL_MAKE) -j$(J) zImage
-	$(KERNEL_MAKE) INSTALL_HDR_PATH=$(KERNEL_OUT)/uapi headers_install
-	@echo "  kernel:  $(ZIMAGE), $$(stat -c %s $(ZIMAGE)) bytes"
+	$(Q)cp $(KERNEL_OUT)/arch/sh/boot/zImage $(ZIMAGE)
+	$(Q)$(KERNEL_MAKE) -s kernelrelease > $(ZIMAGE).release
+	@echo "  kernel:  $(ZIMAGE), $$(stat -c %s $(ZIMAGE)) bytes, $$(cat $(ZIMAGE).release)"
 
 # ------------------------------------------------------------------- U-Boot
 # Phony on purpose: the only way to know whether U-Boot needs rebuilding is to
@@ -580,10 +743,10 @@ STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 # tar --append rather than unpack-and-rebuild so that what tarwak recorded -
 # ownership, modes, the security.capability xattr ping needs - survives a build
 # by an ordinary user. -P because the members are absolute ("/bin/ls").
-$(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
-		tools/stamp.py $(CONFIG_MK) | $(O)
-	$(Q)rm -rf $(O)/rootstage
-	$(Q)mkdir -p $(O)/rootstage
+$(BOXO)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
+		tools/stamp.py $(CONFIG_MK) | $(BOXO)
+	$(Q)rm -rf $(BOXO)/rootstage
+	$(Q)mkdir -p $(BOXO)/rootstage
 	@for pair in $(ROOT_EXTRA); do \
 		dest=$${pair%%=*}; src=$${pair#*=}; \
 		[ -r "$$src" ] || { echo "cannot read $$src (for $$dest)"; exit 1; }; \
@@ -591,7 +754,7 @@ $(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 		/bin/*|/sbin/*|bin/*|sbin/*) mode=0555;; \
 		*) mode=0444;; \
 		esac; \
-		install -D -m $$mode "$$src" "$(O)/rootstage/$${dest#/}" || exit 1; \
+		install -D -m $$mode "$$src" "$(BOXO)/rootstage/$${dest#/}" || exit 1; \
 		echo "  root:    /$${dest#/} from $$src"; \
 	done
 	$(Q)cp $(O)/rootfs.tar $@.tar
@@ -606,23 +769,32 @@ $(O)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 	@# hash everything the components put in and still be one of the files
 	@# in the root itself.
 	$(Q)if [ -n "$(strip $(STAMP))" ]; then \
-		mkdir -p $(O)/rootstage/$$(dirname $(STAMP) | sed 's|^/||') && \
-		python3 -I tools/stamp.py --out $(O)/rootstage/$(patsubst /%,%,$(STAMP)) \
+		mkdir -p $(BOXO)/rootstage/$$(dirname $(STAMP) | sed 's|^/||') && \
+		python3 -I tools/stamp.py --out $(BOXO)/rootstage/$(patsubst /%,%,$(STAMP)) \
 			--boards '$(BOARDS)' --tar $(abspath $@).tar \
 			$(addprefix --component ,$(STAMP_COMPONENTS)) && \
-		chmod 0444 $(O)/rootstage/$(patsubst /%,%,$(STAMP)) || exit 1; \
+		chmod 0444 $(BOXO)/rootstage/$(patsubst /%,%,$(STAMP)) || exit 1; \
 	fi
 	$(Q)if [ -n "$(strip $(ROOT_EXTRA))$(strip $(STAMP))" ]; then \
-		(cd $(O)/rootstage && find . -type f -printf '%P\n') | \
-		tar -P --append -f $(abspath $@).tar -C $(O)/rootstage \
+		(cd $(BOXO)/rootstage && find . -type f -printf '%P\n') | \
+		tar -P --append -f $(abspath $@).tar -C $(BOXO)/rootstage \
 			--owner=root --group=root --transform 's|^|/|' -T -; \
 	fi
-	$(Q)mkfs.erofs $(EROFS_OPTS) --tar $@ $@.tar >/dev/null
+	@# mkfs.erofs makes up a random filesystem UUID, which was the only
+	@# thing that made two builds of the same root differ. This one is a
+	@# hash of the root itself: built once with a placeholder, and the hash
+	@# of that image is the UUID. Not a hash of the tar, which carries the
+	@# time tarwak ran; the image does not, as mkfs.erofs gives every file
+	@# SOURCE_DATE_EPOCH.
+	$(Q)mkfs.erofs $(EROFS_OPTS) -U 00000000-0000-0000-0000-000000000000 \
+		--tar $@ $@.tar >/dev/null && \
+	uuid=$$(sha256sum < $@ | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/\1-\2-\3-\4-\5/') && \
+	mkfs.erofs $(EROFS_OPTS) -U $$uuid --tar $@ $@.tar >/dev/null
 	$(Q)rm -f $@.tar
 	@echo "  root:    $@, $$(stat -c %s $@) bytes"
 
 # The HDL boots this as a classic initrd instead, unpacked into /dev/ram0.
-$(O)/initrd.gz: $(O)/rootfs.erofs
+$(BOXO)/initrd.gz: $(BOXO)/rootfs.erofs
 	$(Q)gzip -9c $< > $@
 	@echo "  initrd:  $@, $$(stat -c %s $@) bytes"
 
@@ -640,9 +812,13 @@ $(O)/initrd.gz: $(O)/rootfs.erofs
 #
 # U-Boot composes bootargs from rootdev, rootargs and rdargs, so this is the
 # length to check.
-CMDLINE_MAX ?= 512
+#
+# 2048 because the pinned kernel has linux.git intern-sh-cmdline-20261027,
+# which raises sh's COMMAND_LINE_SIZE to that. Move the kernel pin to a tree
+# without it and this has to go back to 512.
+CMDLINE_MAX ?= 2048
 
-$(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
+$(BOXO)/u-boot-%.env: $(CONFIG_MK) | $(BOXO)
 	@printf '  env:     %s\n' $@
 	@len=$$(printf 'console=%s root=%s %s panic=10 %s' \
 		'$(CONSOLE)' '$(ROOTDEV_$*)' '$(ROOTARGS_$*)' \
@@ -692,16 +868,16 @@ endef
 # make keeps these around rather than deleting them as an intermediate: the
 # environment on a card is a thing to read, and a card whose environment can
 # only be seen by mounting it is a card nobody will look at.
-.PRECIOUS: $(O)/u-boot-%.env
+.PRECIOUS: $(BOXO)/u-boot-%.env
 
 # ------------------------------------------------------------------- images
 # One rule for both boards: the difference between them is the U-Boot that
 # goes on, how the image is sized, and what the environment says.
 .SECONDEXPANSION:
 
-$(O)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
-		$(O)/uboot-%/spl/u-boot-spl.bin $(O)/u-boot-%.env \
-		$(ZIMAGE) $$(BOOT_DEPS_$$*) $(CONFIG_MK) | $(O)
+$(BOXO)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
+		$(O)/uboot-%/spl/u-boot-spl.bin $(BOXO)/u-boot-%.env \
+		$(ZIMAGE) $$(BOOT_DEPS_$$*) $(CONFIG_MK) | $(BOXO)
 	python3 tools/mkcard.py -o $@ \
 		--spl $(O)/uboot-$*/spl/u-boot-spl.bin \
 		--part-start $(PART_START) \
@@ -726,6 +902,82 @@ $(ZIMAGE):
 	@echo "$@ is not built yet - run 'make kernel' (or 'make world')"
 	@exit 1
 
+# ------------------------------------------------------------------ release
+# One box's card, packaged so it can be traced back and built again:
+#
+#   make release BOX=usl5p-9dc000
+#
+# writes RELEASE_DIR/<box>-<landiskfuntime commit>/ with the image (gzip -n,
+# so no name or time is stored in it), a MANIFEST of everything that went into
+# it - the exact commit of every component from the lock, the nolibc pin,
+# the kernel's release and hash, U-Boot's hashes, SOURCE_DATE_EPOCH, the
+# compiler and mkfs.erofs - and SHA256SUMS. landiskfuntime itself has to be
+# committed and clean, or the commit in the name would not say what built it;
+# RELEASE_DIRTY=1 builds one anyway and says so in the name.
+RELEASE_DIR   ?= $(O)/release
+RELEASE_DIRTY ?=
+lft_commit = $(shell git rev-parse --short=12 HEAD)$(if $(shell git status --porcelain --untracked-files=no),-dirty)
+
+release: cards
+	@[ -n "$(BOX)" ] || { echo "make release needs BOX=<name>; see boxes/README"; exit 1; }
+	@[ -z "$(findstring -dirty,$(lft_commit))" ] || [ -n "$(RELEASE_DIRTY)" ] || { \
+		echo "landiskfuntime has uncommitted changes: commit them, or"; \
+		echo "RELEASE_DIRTY=1 for a release whose name says so"; exit 1; }
+	$(Q)d=$(RELEASE_DIR)/$(BOX)-$(lft_commit); img=$(BOX)-$(lft_commit).img; \
+	rm -rf $$d && mkdir -p $$d && \
+	gzip -9n < $(BOXO)/$(BOX_BOARD).img > $$d/$$img.gz && \
+	{ \
+	  echo "box               $(BOX) (board $(BOX_BOARD))"; \
+	  echo "landiskfuntime    $$(git rev-parse HEAD)$(if $(findstring -dirty,$(lft_commit)), with uncommitted changes)"; \
+	  echo "image             $$img, $$(stat -c %s $(BOXO)/$(BOX_BOARD).img) bytes, sha256 $$(sha256sum < $(BOXO)/$(BOX_BOARD).img | cut -d' ' -f1)"; \
+	  echo "SOURCE_DATE_EPOCH $(SOURCE_DATE_EPOCH) ($$(date -u -d @$(SOURCE_DATE_EPOCH)))"; \
+	  echo; echo "# landiskfuntime.lock"; grep -v '^#' landiskfuntime.lock; \
+	  echo "nolibc             $$($(REPOS) version nolibc)  # from linux"; \
+	  echo; echo "# what is on the card"; \
+	  echo "kernel            $$(cat $(ZIMAGE).release 2>/dev/null || echo 'release unknown: not built by make kernel'), sha256 $$(sha256sum < $(ZIMAGE) | cut -d' ' -f1)"; \
+	  echo "u-boot.img        sha256 $$(sha256sum < $(O)/uboot-$(BOX_BOARD)/u-boot.img | cut -d' ' -f1)"; \
+	  echo "u-boot-spl.bin    sha256 $$(sha256sum < $(O)/uboot-$(BOX_BOARD)/spl/u-boot-spl.bin | cut -d' ' -f1)"; \
+	  echo "rootfs.erofs      sha256 $$(sha256sum < $(BOXO)/rootfs.erofs | cut -d' ' -f1) (its /etc/version lists every file)"; \
+	  echo; echo "# what built it"; \
+	  echo "compiler          $$($(CROSS_COMPILE)gcc --version | head -1), sha256 $$(sha256sum < $$(command -v $(CROSS_COMPILE)gcc) | cut -d' ' -f1)"; \
+	  echo "mkfs.erofs        $$(mkfs.erofs -V 2>&1 | head -1)"; \
+	} > $$d/MANIFEST && \
+	(cd $$d && sha256sum $$img.gz MANIFEST > SHA256SUMS) && \
+	echo "  release: $$d" && cat $$d/MANIFEST
+
+# ------------------------------------------------------------- repro-check
+# Build a box's card twice from clean, in two fresh output directories, and
+# compare them byte for byte: what says the build is reproducible, as against
+# hoping it is. Between the two, the component builds in the trees under SRC
+# are removed (git clean), so the second run compiles everything again rather
+# than finding the first run's binaries; a tree config.mk points elsewhere is
+# somebody's and is left alone, which the check says. The kernel is the one
+# in $(ZIMAGE): building it twice is a check of its own (`make kernel` with
+# two KERNEL_TREE/KERNEL_OUT) and a slow one.
+#
+# On a difference it says which part of the card: SPL, a partition, and for
+# the root, which files (from each root's /etc/version).
+REPRO_TREES = $(SMOLUTILS_DIR) $(SMOLBUS_DIR) $(SMOLWEBUI_DIR) $(SMOLMQTT_DIR)
+
+repro-check:
+	@[ -n "$(BOX)" ] || { echo "make repro-check needs BOX=<name>"; exit 1; }
+	@[ -f "$(ZIMAGE)" ] || { echo "no $(ZIMAGE): make kernel first"; exit 1; }
+	$(Q)for run in 1 2; do \
+		for t in $(REPRO_TREES); do \
+			case "$$(realpath -m $$t)/" in \
+			"$$(realpath -m $(SRC))"/*) git -C $$t clean -xfdq ;; \
+			*) echo "  repro:   $$t is not under $(SRC); its binaries are reused";; \
+			esac; \
+		done; \
+		rm -rf $(O)/repro-$$run; mkdir -p $(O); \
+		echo "  repro:   build $$run of $(BOX) in $(O)/repro-$$run"; \
+		$(MAKE) --no-print-directory BOX=$(BOX) O=$(O)/repro-$$run \
+			ZIMAGE=$(abspath $(ZIMAGE)) uboot-$(BOX_BOARD) cards \
+			> $(O)/repro-$$run.log 2>&1 || { \
+			echo "build $$run failed: $(O)/repro-$$run.log"; exit 1; }; \
+	done
+	$(Q)python3 -I tools/reprocmp.py $(O)/repro-1/$(BOX) $(O)/repro-2/$(BOX) $(BOX_BOARD)
+
 # --------------------------------------------------------------------- qemu
 # A smoke test for an image without a board: QEMU's r2d is a different machine
 # with the same CPU, and the fake ROM in landisk/qemu-ipl answers the trapa
@@ -736,42 +988,45 @@ $(ZIMAGE):
 QEMU        ?= qemu-system-sh4
 FAKEIPL_BIN ?=
 
-qemu-%: $(O)/%.img
+qemu-%: $(BOXO)/%.img
 	@[ -n "$(FAKEIPL_BIN)" ] || { \
 		echo "set FAKEIPL_BIN to the fake IPL (landisk/qemu-ipl/fakeipl.bin)"; \
 		exit 1; }
-	@truncate -s 16M $(O)/fakeipl-flash.img
-	@dd if=$(FAKEIPL_BIN) of=$(O)/fakeipl-flash.img conv=notrunc status=none
+	@truncate -s 16M $(BOXO)/fakeipl-flash.img
+	@dd if=$(FAKEIPL_BIN) of=$(BOXO)/fakeipl-flash.img conv=notrunc status=none
 	@echo "  qemu:    $*; expect ROM -> SPL -> U-Boot prompt. ctrl-a x to quit."
 	$(QEMU) -M r2d -nographic \
-		-drive if=pflash,format=raw,file=$(O)/fakeipl-flash.img \
-		-drive if=ide,format=raw,file=$(O)/$*.img,snapshot=on \
+		-drive if=pflash,format=raw,file=$(BOXO)/fakeipl-flash.img \
+		-drive if=ide,format=raw,file=$(BOXO)/$*.img,snapshot=on \
 		-netdev user,id=n0 -device rtl8139,netdev=n0,romfile= \
 		-serial null -serial mon:stdio -monitor none
 
 $(O):
 	mkdir -p $(O)
 
+ifneq ($(BOXO),$(O))
+$(BOXO):
+	mkdir -p $(BOXO)
+endif
+
 clean:
 	rm -rf $(O)
 
 help:
-	@echo "make world      build the kernel, both U-Boots, and both images"
-	@echo "make            assemble $(O)/hdl.img and $(O)/usl5p.img from what"
-	@echo "                is already built (default)"
-	@echo "make hdl        just the HDL image"
-	@echo "make usl5p      just the USL-5P image (CARD_SECTORS_usl5p=$(CARD_SECTORS_usl5p))"
-	@echo "make kernel     build the kernel and install its UAPI headers"
-	@echo "make uboot      build U-Boot for both boards"
-	@echo "make smolutils  build the root filesystem"
-	@echo "make smolwebui  build the web interface and the bus it uses"
-	@echo "make smolmqtt   build serial2mqtt and the other MQTT bridges"
-	@echo "make import     clone into $(SRC) what is not there, and put every tree"
-	@echo "                there on its pin in landiskfuntime.repos"
-	@echo "make pins       whether the trees the build uses are on their pins"
-	@echo "make qemu-hdl   boot an image under QEMU as far as the U-Boot"
-	@echo "make qemu-usl5p prompt, with no board (needs FAKEIPL_BIN)"
-	@echo "make check      check the configuration before building anything"
-	@echo "make clean      remove $(O)"
+	@echo "make toolchain     fetch and unpack the pinned cross compiler"
+	@echo "make import        the trees, at the commits in landiskfuntime.lock, into $(SRC)"
+	@echo "make update        trees to their manifest versions (branch tips), new lock"
+	@echo "make pins          whether the trees the build uses are on their commits"
+	@echo "make kernel        the pinned kernel -> $(ZIMAGE)"
+	@echo "make uboot         U-Boot for both boards"
+	@echo "make BOX=<box> cards    that box's card, in $(O)/<box>/ (boxes/*.mk)"
+	@echo "make BOX=<box> release  the card, packaged with a MANIFEST"
+	@echo "make BOX=<box> repro-check  build the card twice from clean, compare"
+	@echo "make world         kernel, both U-Boots, and the images"
+	@echo "make qemu-usl5p    boot an image under QEMU to the U-Boot prompt"
+	@echo "make check         configuration, toolchain and pins, before anything slow"
+	@echo "make toolchain-verify  the installed compiler against the pinned tarball"
+	@echo "make clean         remove $(O)"
 	@echo
-	@echo "configuration comes from config.mk; see config.mk.example"
+	@echo "where things are: config.mk (see config.mk.example); what goes on a"
+	@echo "box: boxes/<name>.mk"

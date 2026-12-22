@@ -1,167 +1,60 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copy to config.mk and point it at your trees. Everything here has a default
-# in the Makefile; this file is only for what is different on your machine.
+# Copy to config.mk. It says where things are on the machine doing the build
+# and nothing about what goes on a card: that is boxes/<name>.mk, committed,
+# so that a card is rebuilt from this repository alone. Every setting here has
+# a default in the Makefile; set only what is different on this machine.
 
 # ---------------------------------------------------------------- toolchain
-# Any sh4 cross compiler that can build the kernel and link static nolibc
-# binaries. Debian's is sh4-linux-gnu-; this is a nolibc-only build of GCC.
-CROSS_COMPILE = /workspace/home/dev/toolchains/gcc-16.2.0-nolibc/sh4-linux/bin/sh4-linux-
+# Where `make toolchain` keeps the pinned kernel.org cross compiler's tarball
+# and unpacks it. A directory that already holds that tarball, unpacked beside
+# it, is used as it is. CROSS_COMPILE is derived from it; set CROSS_COMPILE
+# only to use another compiler, which `make check` still holds to the pinned
+# version and target.
+#TOOLCHAIN_DIR = /workspace/home/dev/toolchains
 
-# ------------------------------------------------------------------- pieces
+# ------------------------------------------------------------------- trees
 # Every tree defaults to src/<name>, where `make import` clones it at the
-# commit landiskfuntime.repos pins. Set one here only to build from a tree of
-# your own; `make check` then says whether it is on its pin.
-#UBOOT_SRC     = /workspace/src/u-boot-landisk
+# commit in landiskfuntime.lock. Set one only to build from a tree of your
+# own; `make check` then says whether it is on that commit.
+#UBOOT_SRC     = /workspace/home/dev/obj/ub-usl5p
 #KERNEL_SRC    = /workspace/src/linux-landisk
 #SMOLUTILS_DIR = /workspace/src/smolutils
+#SMOLBUS_DIR   = /workspace/src/smolbus
+#SMOLWEBUI_DIR = /workspace/src/smolwebui
+#SMOLMQTT_DIR  = /workspace/src/smolmqtt
 #NOLIBCEXTDIR  = /workspace/src/nolibc-extensions
 #TARWAK_DIR    = /workspace/src/tarwak
 
-# What smolutils is built against. Both default to an export from the kernel's
-# repository at their pins (the UAPI headers at the kernel's, nolibc at its
-# own); set them only to build against something else.
-#UAPIDIR      = /workspace/home/dev/obj/linux-sh-headers/usr/include
-#NOLIBCDIR    = /workspace/home/dev/obj/nolibc-staticpie-20260829
-
-# The web interface and the bus it talks over, which go into the root as the
-# tarballs their own builds produce. smolbus_broker carries the messages,
-# smolwebui_server serves the page on port 8080, and any program that wants a
-# page registers its widgets with the broker. Set SMOLWEBUI_DIR empty for a
-# card without either.
-SMOLWEBUI_DIR = /workspace/src/smolwebui
-SMOLBUS_DIR   = /workspace/src/smolbus
-
-# serial2mqtt and the other MQTT bridges. The USL-5P relays the MVME147's and
-# the T-SH7706LSR's serial consoles to the broker, so a root without this
-# takes those boards off the air. smolwebui is built against it too, for
-# smolwebui_console, so this is not optional alongside SMOLWEBUI_DIR.
-SMOLMQTT_DIR  = /workspace/src/smolmqtt
-
-# Programs this board should start at boot, beyond the ones the Makefile knows
-# about (a getty, telnetd, the web interface, the beacon). One entry per
-# program: the program then its arguments, commas where the spaces would be,
-# because u-boot.env cannot carry quotes.
-#
-# On the USL-5P this is how the serial consoles it carries for the rest of the
-# bench come back after a reboot - they used to be started by hand into /tmp -
-# and how those same consoles get onto the web page, with smolwebui_console
-# subscribing to the topics the bridges beside it publish. It takes the broker
-# the board can reach, and a <label>=<topic> for each console; :lf after a
-# topic sends the return key as a line feed, which MES on the SH3 wants.
-#
-# That is eight minions with the five the Makefile adds, which is all smold
-# has room for.
-#MINIONS = /bin/serial2mqtt,-b,9600,-m,ascii,/dev/ttyUSB1,<broker>,m68k/mvme147/serial \
-#	  /bin/serial2mqtt,-b,115200,-m,ascii,-d,100,/dev/ttyUSB2,<broker>,sh7706lsr/serial \
-#	  /bin/smolwebui_console,-r,18,<broker>,MVME147=m68k/mvme147/serial,T-SH7706LSR=sh7706lsr/serial:lf,E17=m68k/e17/serial
-
-# The beacon: an "I am here" on MQTT once a minute. BEACON_TOPIC defaults to
-# <hostname>/beacon; set BEACON_BROKER to a broker this board can actually
-# reach, which is not necessarily the one your workstation uses.
-#BEACON_BROKER = <broker>
-
-# How many command line characters the kernel on the card will keep. The
-# asm-generic default sh inherits is 512, which half a dozen minions with
-# arguments will exceed - and the kernel drops the tail without a word, so the
-# build refuses to go over this. linux.git:intern-sh-cmdline-20261027 raises it
-# to 2048 for sh; set this to match the kernel you are shipping, not higher.
-#CMDLINE_MAX = 2048
-
-# ---------------------------------------------------------------- where to build
-# Images, staging, and the out-of-tree kernel and U-Boot builds all go here.
-# The kernel build alone is well over a gigabyte, so put it somewhere with
-# room - which on this machine is not /workspace.
-#O = /tmp/landiskfuntime
-
-# How many jobs the sub-makes get. Defaults to nproc.
-#J = 8
-
-# ------------------------------------------------------------------- the cards
-# The USL-5P's image is written to a CompactFlash card and has to end exactly
-# at its last sector. Get the number from the card itself:
-#
-#   blockdev --getsz /dev/sdX          # 512-byte sectors
-#   blockdev --getsize64 /dev/sdX      # bytes, divide by 512
-#
-# The default is the 64 MB card a stock USL-5P ships with. A bigger card is
-# fine - this only has to match the card you are writing.
-#CARD_SECTORS_usl5p = 125184
-
-# The HDL's image is the front of a hard disk: SPL, then a boot partition this
-# big, and the image ends there. Partitions for a root filesystem and data go
-# behind it afterwards, with fdisk, starting at the sector this ends on.
-#PART_MB_hdl = 64
-
-# The USL-5P's card: a FAT partition with U-Boot, its environment and the
-# kernel on it, then two root partitions holding a read-only erofs each, then
-# the rest of the card left unallocated. Two roots so that an update can be
-# written into the one that is not running.
-#FAT_MB_usl5p  = 16
-#ROOT_MB_usl5p = 8
-#
-# Or say it outright - <type>,<size>[,<source>] per partition, in table order,
-# where type is ext4, fat16, fat32 or raw and size is <N>M or 'fill'. Files
-# given in BOOT_FILES go in the first filesystem partition, which is the one
-# the SPL reads u-boot.img from.
-#PARTS_usl5p = fat16,16M raw,8M,$(O)/rootfs.erofs raw,8M,$(O)/rootfs.erofs
-
-# ------------------------------------------------------------ what it boots to
-# Each board's /u-boot.env gets the root device matching how its disk is laid
-# out, and smolinit gets a hostname. On the USL-5P that is partition 2 or 3,
-# the two erofs roots; the HDL boots the initrd and does not use root= at all
-# until somebody adds a root partition behind the boot one.
-#ROOTDEV_hdl   = /dev/sda3
-#ROOTDEV_usl5p = /dev/sda2
-#ROOTARGS_hdl   = rw
-#ROOTARGS_usl5p = ro rootfstype=erofs rootwait
-#HOSTNAME_hdl   = landisk
-#HOSTNAME_usl5p = usl5p
-
-# Start smolmqtt's beacon at boot, announcing the box on MQTT every minute
-# under <BEACON_TOPIC>/<hostname>. Leave BEACON_BROKER empty for no beacon.
-#BEACON_BROKER = 192.168.2.1
-#BEACON_TOPIC  = landisk
-
-# 9600 is not a choice: it is the speed the ROM monitor talks at, and the
-# kernel inherits it so one terminal sees the whole boot.
-#CONSOLE = ttySC1,9600
-
-# More programs for the root, as <path on the root>=<file here>. The root is
-# read only and there is no package manager, so this is how anything gets onto
-# a box. Everything under /bin or /sbin goes in executable.
-#
-# serial2mqtt is the one that matters on the USL-5P: the box hosts the USB
-# serial converters for the other targets, and that is what puts one on the
-# message bus. Build it out of smolmqtt for sh4:
-#
-#   make -C ../smolmqtt SMOL_ARCH=sh4 NOPIE=1 CROSS_COMPILE=$(CROSS_COMPILE) \
-#        NOLIBCDIR=$(NOLIBCDIR) NOLIBCEXTDIR=$(NOLIBCEXTDIR) \
-#        UAPIDIR=$(UAPIDIR) SMOLUTILSDIR=$(SMOLUTILS_DIR) serial2mqtt.sh4.elf
-#
-# serial2mqtt does not belong here any more: SMOLMQTT_DIR above builds it and
-# the whole of smolmqtt into the root, so a one-off copy would only shadow it.
-#ROOT_EXTRA = /bin/hello=../hello/hello.sh4.elf
-
-# More files for the boot partition, as <path on the card>=<file here>. There
-# is no package manager and the root is an initrd in RAM, so this is where a
-# module, a second kernel or anything U-Boot should load by name goes.
-#BOOT_EXTRA = \
-#	boot/zImage-old=/tmp/zImage.known-good \
-#	lib/modules/snd-soc-fsi.ko=/tmp/snd-soc-fsi.ko
-
-# ------------------------------------------------------------------ make import
+# ------------------------------------------------------------------ import
 # The manifest's URLs are this machine's bare repositories, since most of the
 # pinned commits are nowhere else yet. REPOS_BASE replaces /workspace/git at
 # the front of each.
 #REPOS_BASE = https://github.com/fifteenhex
 #
-# A kernel clone is gigabytes. Point this at a clone that is already here and
-# the new one borrows its objects. LINUX_CHECKOUT=no stops at the objects,
-# which is all a root needs; `make kernel` needs LINUX_CHECKOUT=yes.
+# A kernel clone is gigabytes. LINUX_REFERENCE borrows the objects of a clone
+# already here; LINUX_CHECKOUT=no stops at the objects, which is all anything
+# here needs: the kernel, nolibc and the UAPI headers are all exported from
+# the repository by git archive.
 #LINUX_REFERENCE = /workspace/git/linux.git
 #LINUX_CHECKOUT  = no
 #
 # A tree on the wrong commit, or with changes in it, stops the build. warn
 # reports it and goes on.
 #PINS = warn
+
+# ------------------------------------------------------------------ output
+# Builds go in O, a box's own files in O/<box>. The kernel's exported tree
+# (~700 MB) and its objects (~200 MB) go in KERNEL_TREE and KERNEL_OUT, under
+# O by default; they are temporary, only O/zImage is kept, so on a machine
+# short of disk put them somewhere that is.
+#O           = /workspace/home/dev/obj/lft
+#KERNEL_TREE = /tmp/lft-linux-src
+#KERNEL_OUT  = /tmp/lft-kernel
+#J = 8
+
+# -------------------------------------------------------------------- qemu
+# `make qemu-usl5p` boots an image to the U-Boot prompt with no board: QEMU's
+# r2d and the fake ROM from landisk/qemu-ipl.
+#QEMU        = /workspace/home/dev/obj/qemu-sh4/qemu-system-sh4
+#FAKEIPL_BIN = /workspace/files/landisk/qemu-ipl/fakeipl.bin

@@ -6,6 +6,15 @@
     repos.py pins [--warn] [--commit-only NAME=DIR]... NAME=DIR...
     repos.py nolibc --git DIR --out DIR
     repos.py version NAME
+    repos.py lock NAME=DIR...          write landiskfuntime.lock from trees
+
+landiskfuntime.lock, when it exists, holds the exact commit of every entry,
+and everything here uses it in place of the manifest's version: the manifest
+says what to track (a branch, or a commit until the branch has it), the lock
+says which commit that was when the lock was written. A branch moves; the
+lock does not, so the same lock always builds the same card. `lock` writes it
+from the trees the build used; --ignore-lock reads the manifest alone, which
+is how `make update` moves to the branches' tips before locking again.
 
 The manifest is vcstool's format, so that `vcs import` can read it too, but
 only the subset written there is understood here: a `repositories:` map of
@@ -63,6 +72,67 @@ def parse(path):
             if not repo.get(k):
                 sys.exit(f"{path}: {name} has no {k}")
     return sections
+
+
+LOCK = "landiskfuntime.lock"
+
+
+def apply_lock(m, path):
+    """Replace each entry's version with its locked commit; keep the
+    manifest's in "track"."""
+    for repo in m["repositories"].values():
+        repo["track"] = repo["version"]
+    if not os.path.exists(path):
+        return
+    for lineno, raw in enumerate(open(path), 1):
+        line = raw.split("#", 1)[0].split()
+        if not line:
+            continue
+        if len(line) != 2 or not SHA.match(line[1]):
+            sys.exit(f"{path}:{lineno}: not '<name> <40-digit commit>'")
+        name, sha = line
+        if name not in m["repositories"]:
+            sys.exit(f"{path}:{lineno}: {name} is not in the manifest")
+        track = m["repositories"][name]["track"]
+        if SHA.match(track) and track != sha:
+            sys.exit(f"{path}:{lineno}: {name} is pinned to {track[:12]} in the "
+                     f"manifest and locked to {sha[:12]}; `make lock`")
+        m["repositories"][name]["version"] = sha
+
+
+def cmd_lock(m, args):
+    lines = []
+    for spec in args.trees:
+        name, _, path = spec.partition("=")
+        if name not in m["repositories"]:
+            sys.exit(f"lock: {name} is not in the manifest")
+        track = m["repositories"][name]["track"]
+        if SHA.match(track):
+            sha = track
+        else:
+            if not path:
+                sys.exit(f"lock: {name} is set empty, so there is no tree to lock")
+            sha = git(path, "rev-parse", "-q", "--verify", "HEAD", check=False,
+                      quiet=True)
+            if not sha:
+                sys.exit(f"lock: no commit checked out in {path}")
+            if dirty(path):
+                sys.exit(f"lock: {path} has uncommitted changes")
+            tip = resolve(path, track)
+            if tip and git(path, "merge-base", "--is-ancestor", sha, tip,
+                           check=False, quiet=True) is None:
+                sys.exit(f"lock: {path} is at {sha[:12]}, which is not on {track}")
+        lines.append(f"{name:18} {sha}  # {'pinned' if SHA.match(track) else track}")
+    names = {spec.partition("=")[0] for spec in args.trees}
+    missing = set(m["repositories"]) - names
+    if missing:
+        sys.exit(f"lock: no tree given for {' '.join(sorted(missing))}")
+    with open(args.lock, "w") as f:
+        f.write("# landiskfuntime.lock -- the exact commit of every entry in\n"
+                "# landiskfuntime.repos, written by `make lock`. Commit it with any\n"
+                "# change to the manifest or to what the branches point at.\n")
+        f.write("\n".join(lines) + "\n")
+    print(f"  lock:    {args.lock}, {len(lines)} entries")
 
 
 def url_of(repo, base):
@@ -219,7 +289,8 @@ def cmd_pins(m, args):
         if dirty(path):
             errors.append(f"{name}: {path} has uncommitted changes")
             return
-        print(f"  pin:     {name:18} {head[:12]} {ver if not SHA.match(ver) else ''}")
+        track = repos[name].get("track", ver)
+        print(f"  pin:     {name:18} {head[:12]} {track if not SHA.match(track) else ''}")
 
     for spec in args.trees:
         check(spec, False)
@@ -263,6 +334,9 @@ def cmd_nolibc(m, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", default="landiskfuntime.repos")
+    ap.add_argument("--lock", default=LOCK)
+    ap.add_argument("--ignore-lock", action="store_true",
+                    help="the manifest's versions, not the lock's")
     ap.add_argument("--base", default=None,
                     help=f"replaces {DEFAULT_BASE} at the front of every URL")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -289,14 +363,24 @@ def main():
     p = sub.add_parser("version")
     p.add_argument("name")
 
+    p = sub.add_parser("lock")
+    p.add_argument("trees", nargs="*")
+
     args = ap.parse_args()
     m = parse(args.manifest)
+    if args.ignore_lock:
+        for repo in m["repositories"].values():
+            repo["track"] = repo["version"]
+    else:
+        apply_lock(m, args.lock)
     if args.cmd == "import":
         cmd_import(m, args)
     elif args.cmd == "pins":
         cmd_pins(m, args)
     elif args.cmd == "nolibc":
         cmd_nolibc(m, args)
+    elif args.cmd == "lock":
+        cmd_lock(m, args)
     elif args.cmd == "version":
         if args.name == "nolibc":
             print(m["nolibc"]["version"])

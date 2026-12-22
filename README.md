@@ -65,30 +65,48 @@ its pin and never moved.
 
 ```
 cp config.mk.example config.mk
-$EDITOR config.mk
-make import         # the trees, at their pins, into ./src
-make check          # toolchain, trees and host tools, before anything slow
-make world          # kernel, both U-Boots, both images
+$EDITOR config.mk           # only where things are on this machine
+make toolchain              # the pinned cross compiler, checked by sha256
+make import                 # the trees, at the commits in the lock, into ./src
+make kernel                 # the pinned kernel, exported and built out of tree
+make BOX=usl5p-9dc000 uboot-usl5p cards     # that box's card
 ```
 
-After that `make` on its own reassembles the images from what is already
-built, which takes seconds. `make help` lists the rest.
+A **box** is one physical board, and `boxes/<name>.mk` says what goes on its
+card: which board it is, what it starts at boot, which broker it reports to.
+They are committed, so a card can be rebuilt from this repository alone;
+`config.mk` says only where things are on the machine doing the build. Each
+box builds in `$(O)/<box>/`, and what boxes share (kernel, U-Boot, component
+tarballs) in `$(O)`. See `boxes/README`.
 
-The kernel build is well over a gigabyte, and it goes under `$(O)` along with
-everything else, so put `O` somewhere with room.
+### Every input is pinned
 
-### The one thing you must set
+* **Sources**: `landiskfuntime.repos` says what to track (a branch, or a
+  commit until the branch has it); `landiskfuntime.lock` holds the exact
+  commit of each. `make import` and `make check` follow the lock, so a branch
+  that moves changes nothing until `make update` moves to its tip and
+  rewrites the lock, which is then committed. `make pins` says whether the
+  trees the build will use are on their commits.
+* **nolibc** is pinned apart from the kernel (see the manifest), and nolibc
+  and the UAPI headers come out of the kernel's repository by `git archive`.
+* **The kernel** is exported from its pin by `git archive` and built out of
+  tree, so the checkout, if there is one, cannot get in. Big subtrees it does
+  not build (other architectures, GPU, media, ...) are exported as their
+  Kconfig and Makefiles only: about 700 MB instead of 1450.
+* **The compiler** is kernel.org's crosstool 16.2.0 for sh4, pinned by the
+  tarball's sha256; `make toolchain-verify` compares an installed one with
+  it.
+* **Time**: `SOURCE_DATE_EPOCH` is the date of the last commit to the
+  manifest, and goes to U-Boot, the kernel (`KBUILD_BUILD_*`), smold and the
+  FAT partition.
 
-The USL-5P's image is written to a CompactFlash card and has to end exactly at
-its last sector, so it is built to a size rather than trimmed to one. Ask the
-card:
+`make repro-check BOX=<name>` builds a card twice from clean and compares
+them byte for byte; `make release BOX=<name>` packages one with a MANIFEST of
+everything that went into it.
 
-```
-blockdev --getsz /dev/sdX            # 512-byte sectors
-```
-
-and put that in `CARD_SECTORS_usl5p`. The default, 125184, is the 64 MB card a
-stock USL-5P ships with.
+The USL-5P's image ends with its last partition, about 34 MB, so the same
+image fits any card; `CARD_SECTORS_usl5p` pads it to a whole card for
+anybody who wants the rest zeroed.
 
 ## What is on an image
 

@@ -1,0 +1,29 @@
+One file per physical board: `make BOX=<name>` builds that box's card.
+
+A box file says what goes on one box - which board it is (BOX_BOARD), what
+it starts at boot, which broker it reports to - and nothing about the
+machine doing the build, which is config.mk's business. It is included after
+config.mk and assigns with `=`, so what it says wins over config.mk and over
+the Makefile's defaults; a variable on the make command line still wins over
+it.
+
+Name a box after the hostname it will have. A board with HOSTNAME_MAC_<board>
+set names itself <prefix>-<last three bytes of its MAC> at boot, so a new box
+of that kind is named after its MAC (its first beacon says which).
+
+    usl5p           the first USL-5P: the bench's console bridges
+    usl5p-9dc000    the second USL-5P: a plain box
+
+What a box file can set (the Makefile has the details beside each default):
+
+    BOX_BOARD            hdl or usl5p - required
+    HOSTNAME_<board>     a fixed hostname
+    HOSTNAME_MAC_<board> or a prefix, for <prefix>-<MAC suffix>; empty for fixed
+    BEACON_BROKER        start smolmqtt's beacon, reporting to this broker
+    BEACON_TOPIC         default <hostname>/beacon
+    MINIONS              what else smold starts at boot (commas for spaces)
+    TELNETD, SECURETTY   y or empty
+    SMOLWEBUI_DIR=       (empty) for a card without the web interface
+    ROOT_EXTRA           more files for the root: <path>=<file>
+    BOOT_EXTRA           more files for the boot partition: <path>=<file>
+    CONSOLE              default ttySC1,9600, which is the ROM's
