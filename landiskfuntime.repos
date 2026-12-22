@@ -20,25 +20,30 @@
 # version strings); since then nolibc-extensions tracks main again and
 # smolbus moved with it (see git log).
 #
-# The URLs are the gitolite on the bench (ssh://gitolite3@192.168.3.2, the host
-# behind the `gitolite` ssh alias), which holds every pinned commit: that is
-# what makes a card rebuildable after the machine that built it is gone. A
-# pin moves only once its commit has been pushed there. REPOS_BASE in
-# config.mk replaces ssh://gitolite3@192.168.3.2 at the front of every URL,
-# for a clone from a mirror:
+# Every url is the public repository where there is one, so a rebuild needs
+# nothing that is not public; the goal is every locked commit on it. Until a
+# commit gets there, `mirror` (the bench's gitolite, which has them all) is
+# where `make import` takes it from, saying so each time. smolbus and
+# smolwebui have no public repository yet, so their url is the gitolite.
+# `make public` lists what is and is not public. REPOS_BASE takes every entry
+# from <base>/<name>.git instead:
 #   make import REPOS_BASE=/workspace/git
+# vcstool reads url and version and ignores mirror.
 repositories:
   linux:                # the kernel; its UAPI headers go into the root's build too
     type: git
-    url: ssh://gitolite3@192.168.3.2/linux.git
+    url: https://github.com/fifteenhex/linux.git
+    mirror: ssh://gitolite3@192.168.3.2/linux.git
     version: 1a75049507818a46cebc55431d88c23fc469c7e5   # intern-usl5p-deployed-20261030
   u-boot:               # SPL with the LANDISK boot stub, and U-Boot for both boards
     type: git
-    url: ssh://gitolite3@192.168.3.2/u-boot.git
+    url: https://github.com/fifteenhex/u-boot.git
+    mirror: ssh://gitolite3@192.168.3.2/u-boot.git
     version: 16fa27945dc0d0c1f1bd7862256e7c452a6611f8   # intern-usl5p-cf-20261023
   smolutils:            # the root filesystem
     type: git
-    url: ssh://gitolite3@192.168.3.2/smolutils.git
+    url: https://github.com/fifteenhex/smolutils.git
+    mirror: ssh://gitolite3@192.168.3.2/smolutils.git
     version: master
   smolbus:              # the bus smolwebui talks over
     type: git
@@ -50,15 +55,18 @@ repositories:
     version: c796d567f23a0c449ce9fa3b00a4eb9ce2f75167   # intern-console-20261118
   smolmqtt:             # serial2mqtt, beacon, file2mqtt
     type: git
-    url: ssh://gitolite3@192.168.3.2/smolmqtt.git
+    url: https://github.com/fifteenhex/smolmqtt.git
+    mirror: ssh://gitolite3@192.168.3.2/smolmqtt.git
     version: master
   nolibc-extensions:    # what nolibc does not have yet
     type: git
-    url: ssh://gitolite3@192.168.3.2/nolibc-extensions.git
+    url: https://github.com/fifteenhex/nolibc-extensions.git
+    mirror: ssh://gitolite3@192.168.3.2/nolibc-extensions.git
     version: main
   tarwak:               # lays the root out
     type: git
-    url: ssh://gitolite3@192.168.3.2/tarwak.git
+    url: https://github.com/fifteenhex/tarwak.git
+    mirror: ssh://gitolite3@192.168.3.2/tarwak.git
     version: master
 
 # Not a repository of its own: nolibc is a directory of the kernel, but it

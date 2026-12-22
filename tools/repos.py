@@ -36,7 +36,6 @@ import re
 import subprocess
 import sys
 
-DEFAULT_BASE = "ssh://gitolite3@192.168.3.2"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -135,11 +134,44 @@ def cmd_lock(m, args):
     print(f"  lock:    {args.lock}, {len(lines)} entries")
 
 
-def url_of(repo, base):
-    url = repo["url"]
-    if base and url.startswith(DEFAULT_BASE + "/"):
-        url = base.rstrip("/") + url[len(DEFAULT_BASE):]
-    return url
+def url_of(name, repo, base):
+    """Where an entry is fetched from: its url, or <base>/<name>.git when a
+    base is given (REPOS_BASE: take everything from one mirror)."""
+    if base:
+        return f"{base.rstrip('/')}/{name}.git"
+    return repo["url"]
+
+
+def is_public(url):
+    return url.startswith("https://")
+
+
+def need(dest, sha, name, repo, base, what):
+    """Make sure commit `sha` is in the clone at dest.
+
+    From the entry's url if it has it, else from its mirror, saying so:
+    a commit that is only on the mirror is one a rebuild from public
+    sources would not find, and that is never to be quiet."""
+    url = url_of(name, repo, base)
+    if resolve(dest, sha) == sha:
+        return
+    # Just that commit and its history, not every branch: GitHub serves any
+    # commit reachable from one of its branches.
+    git(dest, "fetch", "-q", url, sha, check=False, quiet=True)
+    if resolve(dest, sha) == sha:
+        return
+    mirror = repo.get("mirror")
+    if base or not mirror:
+        raise RuntimeError(f"{what} {sha[:12]} is not in {url}")
+    print(f"  mirror:  {name} {what} {sha[:12]} is not on {url} yet; "
+          f"fetching it from {mirror}")
+    # The commit alone first; a mirror that will not serve a bare commit
+    # gets asked for its branches instead.
+    git(dest, "fetch", "-q", mirror, sha, check=False, quiet=True)
+    if resolve(dest, sha) != sha:
+        git(dest, "fetch", "-q", mirror, "+refs/heads/*:refs/remotes/mirror/*")
+    if resolve(dest, sha) != sha:
+        raise RuntimeError(f"{what} {sha[:12]} is neither in {url} nor in {mirror}")
 
 
 # ----------------------------------------------------------------------- git
@@ -191,7 +223,7 @@ def cmd_import(m, args):
             why = f"the build uses {used[name]}" if used[name] else "not built"
             print(f"  skip:    {name} ({why})")
             continue
-        url = url_of(repo, args.base)
+        url = url_of(name, repo, args.base)
         ver = repo["version"]
         try:
             fresh = not os.path.isdir(os.path.join(dest, ".git"))
@@ -205,22 +237,34 @@ def cmd_import(m, args):
                 # `make import` should not do that to an objects-only clone.
                 checkout = os.path.exists(os.path.join(dest, ".git", "index"))
             if fresh:
-                print(f"  clone:   {name} <- {url}")
-                extra = []
+                # An empty repository and a fetch, rather than a clone: a
+                # locked commit is fetched alone with its history, not every
+                # branch of a kernel tree.
+                print(f"  new:     {name} <- {url}")
+                subprocess.run(["git", "init", "-q", dest], check=True)
                 if name == "linux" and args.reference:
-                    # --no-local: for a path, git's local-clone shortcut
-                    # copies every pack whatever --reference says, which
-                    # across filesystems is the whole kernel history.
-                    extra = ["--no-local", "--reference", args.reference]
-                subprocess.run(["git", "clone", "-q", "--no-checkout", *extra,
-                                url, dest], check=True)
+                    # Borrow the objects of a clone already here.
+                    alt = os.path.join(dest, ".git", "objects", "info", "alternates")
+                    ref = os.path.abspath(args.reference)
+                    objs = os.path.join(ref, ".git", "objects")
+                    if not os.path.isdir(objs):
+                        objs = os.path.join(ref, "objects")     # bare
+                    with open(alt, "w") as f:
+                        f.write(objs + "\n")
+                git(dest, "remote", "add", "origin", url)
+            if SHA.match(ver):
+                need(dest, ver, name, repo, args.base, "commit")
             else:
-                print(f"  fetch:   {name} <- {url}")
+                print(f"  fetch:   {name} <- {url} {ver}")
                 git(dest, "fetch", "-q", url,
                     "+refs/heads/*:refs/remotes/origin/*")
             sha = resolve(dest, ver)
             if not sha:
                 raise RuntimeError(f"{ver} is not in {url}")
+            # nolibc is pinned apart, as a commit of this repository.
+            if name == m["nolibc"].get("from"):
+                need(dest, m["nolibc"]["version"], name, repo, args.base,
+                     "nolibc pin")
             if not checkout:
                 # Objects only: enough for git archive, which is all the root
                 # needs from the kernel. `make kernel` wants a checkout.
@@ -285,7 +329,7 @@ def cmd_pins(m, args):
                               f"pinned to {ver[:12]}")
                 return
         else:
-            tip = remote_tip(url_of(repos[name], args.base), ver) or want
+            tip = remote_tip(url_of(name, repos[name], args.base), ver) or want
             if head != tip:
                 warnings.append(f"{name}: {path} is at {(head or 'nothing')[:12]}, "
                                 f"{ver} is at {(tip or '?')[:12]}")
@@ -306,6 +350,45 @@ def cmd_pins(m, args):
     if errors and not args.warn:
         sys.exit("pins: the trees above are not what landiskfuntime.repos "
                  "says; `make import`, or PINS=warn to build anyway")
+
+
+# -------------------------------------------------------------------- public
+def cmd_public(m, args):
+    """Which locked commits a rebuild from public repositories would find.
+
+    Asks each public url for the commit itself (a shallow fetch, blobs
+    left behind, into a throwaway repository): GitHub serves only commits
+    reachable from one of its branches, so success means it is there to
+    stay. An entry whose url is not public is reported as such."""
+    import tempfile
+    todo = [(name, repo, repo["version"], "commit")
+            for name, repo in m["repositories"].items()]
+    n = m["nolibc"]
+    todo.append((n["from"], m["repositories"][n["from"]], n["version"],
+                 "nolibc pin"))
+    missing = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "init", "-q", "--bare", tmp], check=True)
+        for name, repo, sha, what in todo:
+            url = repo["url"]
+            label = f"{name} {what}" if what != "commit" else name
+            if not is_public(url):
+                print(f"  public:  {label:22} {sha[:12]}  NO PUBLIC REPOSITORY ({url})")
+                missing += 1
+                continue
+            r = subprocess.run(["git", "-C", tmp, "fetch", "-q", "--depth=1",
+                                "--filter=blob:none", url, sha],
+                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r.returncode == 0:
+                print(f"  public:  {label:22} {sha[:12]}  on {url}")
+            else:
+                print(f"  public:  {label:22} {sha[:12]}  NOT on {url}; only on "
+                      f"{repo.get('mirror', 'no mirror')}")
+                missing += 1
+    print(f"  public:  {len(todo) - missing} of {len(todo)} on public repositories")
+    if missing and args.strict:
+        sys.exit(1)
 
 
 # -------------------------------------------------------------------- nolibc
@@ -341,7 +424,7 @@ def main():
     ap.add_argument("--ignore-lock", action="store_true",
                     help="the manifest's versions, not the lock's")
     ap.add_argument("--base", default=None,
-                    help=f"replaces {DEFAULT_BASE} at the front of every URL")
+                    help="fetch every entry from <base>/<name>.git instead")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("import")
@@ -366,6 +449,10 @@ def main():
     p = sub.add_parser("version")
     p.add_argument("name")
 
+    p = sub.add_parser("public")
+    p.add_argument("--strict", action="store_true",
+                   help="exit 1 unless every commit is public")
+
     p = sub.add_parser("lock")
     p.add_argument("trees", nargs="*")
 
@@ -386,6 +473,8 @@ def main():
         cmd_nolibc(m, args)
     elif args.cmd == "lock":
         cmd_lock(m, args)
+    elif args.cmd == "public":
+        cmd_public(m, args)
     elif args.cmd == "version":
         if args.name == "nolibc":
             print(m["nolibc"]["version"])

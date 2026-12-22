@@ -10,10 +10,10 @@
 # exported from its pin and built out of tree (`make kernel`), and each box's
 # settings from boxes/. ci/config.mk only says where things go on a runner.
 #
-# NOT YET RUNNABLE AS IS: the locked commits are on the bench's gitolite,
-# which a GitHub runner cannot reach, and most are on intern-* branches not
-# published to GitHub. Publish them and this runs, from GitHub by default or
-# from wherever the REPOS_BASE repository variable points.
+# NOT YET RUNNABLE AS IS: the manifest's urls are the public repositories,
+# but some locked commits are only on the bench's gitolite (the mirror), which
+# a runner cannot reach; `make public` lists them. Once they are all public
+# this runs unchanged.
 #
 # Repositories that are not public: put a token with read access in the
 # SMOL_CI_TOKEN secret and the clones below use it.
@@ -57,7 +57,10 @@ jobs:
         run: cp ci/config.mk config.mk && make toolchain
 
       - name: Sources, at the commits in the lock
-        run: make import REPOS_BASE=${{ vars.REPOS_BASE || 'https://github.com/fifteenhex' }} LINUX_CHECKOUT=no
+        run: make import LINUX_CHECKOUT=no
+
+      - name: Which locked commits are public
+        run: make public
 
       - name: Cache the kernel by its locked commit
         id: kcache

@@ -469,7 +469,7 @@ FORCE:
 
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
-	smolutils check import update lock pins nolibc uapi release repro-check \
+	smolutils check import update lock public pins nolibc uapi release repro-check \
 	toolchain toolchain-verify qemu-check host-info \
 	clean help
 
@@ -579,6 +579,11 @@ update:
 
 lock:
 	$(Q)$(REPOS) lock $(TREES)
+
+# Which locked commits a rebuild from public repositories alone would find:
+# the goal is all of them. Asks GitHub, read-only.
+public:
+	$(Q)$(REPOS) public
 
 # Which tree the build takes each manifest entry from. import clones only the
 # ones that are under SRC; pins checks all of them.
@@ -930,6 +935,9 @@ $(ZIMAGE):
 # RELEASE_DIRTY=1 builds one anyway and says so in the name.
 RELEASE_DIR   ?= $(O)/release
 RELEASE_DIRTY ?=
+# The MANIFEST says which commits a rebuild from public repositories alone
+# would find, asking GitHub; RELEASE_PUBLIC=no for a release made offline.
+RELEASE_PUBLIC ?= yes
 lft_commit = $(shell git rev-parse --short=12 HEAD)$(if $(shell git status --porcelain --untracked-files=no),-dirty)
 
 release: cards
@@ -955,6 +963,8 @@ release: cards
 	  echo; echo "# what built it"; \
 	  echo "compiler          $$($(CROSS_COMPILE)gcc --version | head -1), sha256 $$(sha256sum < $$(command -v $(CROSS_COMPILE)gcc) | cut -d' ' -f1)"; \
 	  echo "mkfs.erofs        $$(mkfs.erofs -V 2>&1 | head -1)"; \
+	  echo; echo "# which of those commits are on public repositories (make public)"; \
+	  $(if $(filter no,$(RELEASE_PUBLIC)),echo "not checked (RELEASE_PUBLIC=no)",$(REPOS) public || echo "could not check"); \
 	  echo; echo "# the build host (tools/hostinfo.sh; compare BUILD-HOST)"; \
 	  sh tools/hostinfo.sh; \
 	} > $$d/MANIFEST && \

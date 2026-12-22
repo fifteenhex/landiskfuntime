@@ -118,9 +118,11 @@ anybody who wants the rest zeroed.
 Everything a card is made from is named in this repository and kept
 somewhere that is not the machine that built it:
 
-* the sources, at the commits in `landiskfuntime.lock`, all on the bench's
-  gitolite (the URLs in `landiskfuntime.repos`; `REPOS_BASE` points at a
-  mirror instead);
+* the sources, at the commits in `landiskfuntime.lock`. Each entry's url is
+  its public repository where there is one, and the goal is every locked
+  commit there; until then its `mirror`, the bench's gitolite, has it, and
+  `make import` says each time it takes one from there. `make public` lists
+  what is and is not public yet, and each release's MANIFEST records it;
 * the cross compiler, by URL and sha256 (`make toolchain`); keep a copy of
   the tarball with the releases, since kernel.org may not keep it forever;
 * every box's settings, in `boxes/`;
