@@ -34,7 +34,7 @@ repositories:
     type: git
     url: https://github.com/fifteenhex/linux.git
     mirror: ssh://gitolite3@192.168.3.2/linux.git
-    version: 1a75049507818a46cebc55431d88c23fc469c7e5   # intern-usl5p-deployed-20261030
+    version: 846138f7c66d32eafffaa739b7b4e30fa7569703   # intern-landisk-20261222
   u-boot:               # SPL with the LANDISK boot stub, and U-Boot for both boards
     type: git
     url: https://github.com/fifteenhex/u-boot.git
@@ -69,15 +69,15 @@ repositories:
     mirror: ssh://gitolite3@192.168.3.2/tarwak.git
     version: master
 
-# Not a repository of its own: nolibc is a directory of the kernel, but it
-# is pinned apart from the kernel because neither linux master nor the
-# kernel above can build an SH root with it. Their nolibc enters _start_c
-# with a bsr, which cannot reach once a program is a few kilobytes
-# ("displacement to defined symbol _start_c overflows 12-bit field").
-# This commit is the jsr fix on top of the nolibc the root was built with.
-# Exported with git archive from the linux clone, so it costs no checkout.
+# Not a repository of its own: nolibc is a directory of the kernel's
+# repository, exported with git archive. It is pinned on its own line so it
+# can differ from the kernel, which it did while neither linux master nor the
+# kernel could build an SH root (their nolibc's bsr to _start_c does not
+# reach; "displacement to defined symbol _start_c overflows 12-bit field").
+# The kernel branch now carries the fix, "tools/nolibc: Add a sub-section for
+# the crt code", so it is the kernel's own commit.
 # vcstool ignores this section.
 nolibc:
   from: linux
   path: tools/include/nolibc
-  version: 98e0225098334dfcda555fd6016fcedfee4475f5   # intern-landisk-cf-20261023
+  version: 846138f7c66d32eafffaa739b7b4e30fa7569703   # intern-landisk-20261222, as the kernel

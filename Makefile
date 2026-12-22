@@ -832,8 +832,8 @@ $(BOXO)/initrd.gz: $(BOXO)/rootfs.erofs
 # U-Boot composes bootargs from rootdev, rootargs and rdargs, so this is the
 # length to check.
 #
-# 2048 because the pinned kernel has linux.git intern-sh-cmdline-20261027,
-# which raises sh's COMMAND_LINE_SIZE to that. Move the kernel pin to a tree
+# 2048 because the pinned kernel has "sh: raise COMMAND_LINE_SIZE to 2048"
+# (on linux.git intern-landisk-20261222). Move the kernel pin to a tree
 # without it and this has to go back to 512.
 CMDLINE_MAX ?= 2048
 
