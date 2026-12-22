@@ -39,7 +39,7 @@ repositories:
     type: git
     url: https://github.com/fifteenhex/u-boot.git
     mirror: ssh://gitolite3@192.168.3.2/u-boot.git
-    version: 16fa27945dc0d0c1f1bd7862256e7c452a6611f8   # intern-usl5p-cf-20261023
+    version: 9cd63f7ab9adc07bbaeb744089d0e3051309b1ad   # intern-usl5p-20261222
   smolutils:            # the root filesystem
     type: git
     url: https://github.com/fifteenhex/smolutils.git
