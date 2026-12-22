@@ -21,16 +21,21 @@ behind SCIF0's port pins - and they run the same kernel.
 
 ## What you need
 
-A `sh4` cross compiler that can build the kernel and link static nolibc
-binaries (Debian's `gcc-sh4-linux-gnu` will do), and on the host:
-`e2fsprogs` (`mke2fs`, `e2fsck`, `debugfs`), `erofs-utils` (`mkfs.erofs`),
-`gzip`, `python3`.
+The cross compiler is not one of them: `make toolchain` fetches the pinned
+one (kernel.org's crosstool GCC 16.2.0 for sh4) and checks its sha256. On the
+host: what a kernel build needs (`bc`, `bison`, `flex`, `libssl-dev`), what
+U-Boot's does (`device-tree-compiler`, `python3-dev`, `swig`, `uuid-dev`),
+`e2fsprogs` (`mke2fs`, `e2fsck`, `debugfs`, for the HDL's ext4), `erofs-utils`
+(`mkfs.erofs`), `meson` and `ninja` (tarwak), `git`, `curl`, `gzip`,
+`python3`. The USL-5P's FAT boot partition is written by `tools/fat.py`, so
+`mtools` and `dosfstools` are not needed for it.
 
-The trees an image is built from, and the commit of each, are in
-`landiskfuntime.repos`. `make import` clones them into `./src` and puts each
-on its pin; `make check`, which every build runs, stops if a tree is on the
-wrong commit or has changes in it (`PINS=warn` to build anyway). A pin is a
-branch when everything needed is on that branch, and a commit until it is.
+The trees an image is built from are in `landiskfuntime.repos`, and the exact
+commit of each in `landiskfuntime.lock`. `make import` clones them into
+`./src` at those commits; `make check`, which every build runs, stops if a
+tree is on another commit or has changes in it (`PINS=warn` to build anyway).
+A pin is a branch when everything needed is on that branch, and a commit
+until it is; the lock is what makes a branch pin repeatable.
 
 * **`src/u-boot`** - with the LANDISK port: the SPL carrying the boot stub the
   ROM jumps to, `landisk_defconfig` and `landisk_usl5p_defconfig`. The USL-5P

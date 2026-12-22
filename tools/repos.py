@@ -236,7 +236,10 @@ def cmd_import(m, args):
                 git(dest, "checkout", "-q", "--detach", sha)
             else:
                 git(dest, "checkout", "-q", "-B", ver, sha)
-            print(f"           {name} at {sha[:12]} ({ver if not SHA.match(ver) else 'pinned'})")
+            track = repo.get("track", ver)
+            how = "pinned" if SHA.match(track) else \
+                (f"{track}, locked" if SHA.match(ver) else track)
+            print(f"           {name} at {sha[:12]} ({how})")
         except (RuntimeError, subprocess.CalledProcessError) as e:
             print(f"  ERROR:   {name}: {e}")
             failed.append(name)

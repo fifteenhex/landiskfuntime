@@ -26,6 +26,7 @@ somebody happened to run make.
 """
 import argparse
 import hashlib
+import os
 import subprocess
 import sys
 import tarfile
@@ -46,6 +47,12 @@ def git(path, *args):
 def component(name, path):
     """One component's provenance, as a dict of strings."""
     commit = git(path, "rev-parse", "--short=7", "HEAD")
+    pin = os.path.join(path, ".pin")
+    if commit is None and os.path.exists(pin):
+        # Exported with git archive at a pinned commit (nolibc, the UAPI
+        # headers): no git tree, but the commit is written beside it.
+        return {"name": name, "commit": open(pin).read().strip()[:7],
+                "branch": "(exported)", "state": "clean", "date": ""}
     if commit is None:
         return {"name": name, "commit": "?", "branch": "(not a git tree)",
                 "state": "unknown", "date": ""}

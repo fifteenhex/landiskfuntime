@@ -468,7 +468,7 @@ BOOT_EXTRA ?=
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
 	smolutils check import update lock pins nolibc uapi release repro-check \
-	toolchain toolchain-verify \
+	toolchain toolchain-verify qemu-check \
 	clean help
 
 all: cards
@@ -737,6 +737,9 @@ STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 		   smolbus=$(abspath $(SMOLBUS_DIR)) \
 		   smolwebui=$(abspath $(SMOLWEBUI_DIR)) \
 		   smolmqtt=$(abspath $(SMOLMQTT_DIR)) \
+		   nolibc=$(abspath $(NOLIBCDIR)) \
+		   nolibc-extensions=$(abspath $(NOLIBCEXTDIR)) \
+		   tarwak=$(abspath $(TARWAK_DIR)) \
 		   landiskfuntime=$(CURDIR)
 
 # The root itself: smolutils' tar with ROOT_EXTRA appended, made into an erofs.
@@ -1001,6 +1004,20 @@ qemu-%: $(BOXO)/%.img
 		-netdev user,id=n0 -device rtl8139,netdev=n0,romfile= \
 		-serial null -serial mon:stdio -monitor none
 
+# Boot the card under QEMU and check the command line it would boot with,
+# hostname included, for a made-up MAC: tools/qemucheck.py. The board is the
+# box's, or usl5p without a box.
+QEMU_CHECK_MAC ?= 00:a0:b0:12:34:56
+QBOARD = $(or $(BOX_BOARD),usl5p)
+
+qemu-check: $(BOXO)/$(QBOARD).img $(BOXO)/u-boot-$(QBOARD).env
+	@[ -n "$(FAKEIPL_BIN)" ] || { \
+		echo "set FAKEIPL_BIN to the fake IPL (landisk/qemu-ipl/fakeipl.bin)"; exit 1; }
+	$(Q)host=$(if $(HOSTNAME_MAC_$(QBOARD)),$(HOSTNAME_MAC_$(QBOARD))-$$(echo $(QEMU_CHECK_MAC) | cut -d: -f4-6 | tr -d :),$(HOSTNAME_$(QBOARD))); \
+	python3 -I tools/qemucheck.py --qemu $(QEMU) --fakeipl $(FAKEIPL_BIN) \
+		--image $(BOXO)/$(QBOARD).img --env $(BOXO)/u-boot-$(QBOARD).env \
+		--mac $(QEMU_CHECK_MAC) --expect $$host
+
 $(O):
 	mkdir -p $(O)
 
@@ -1024,6 +1041,7 @@ help:
 	@echo "make BOX=<box> repro-check  build the card twice from clean, compare"
 	@echo "make world         kernel, both U-Boots, and the images"
 	@echo "make qemu-usl5p    boot an image under QEMU to the U-Boot prompt"
+	@echo "make BOX=<box> qemu-check  boot the card under QEMU, check its command line"
 	@echo "make check         configuration, toolchain and pins, before anything slow"
 	@echo "make toolchain-verify  the installed compiler against the pinned tarball"
 	@echo "make clean         remove $(O)"
