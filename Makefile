@@ -465,6 +465,8 @@ BEACON_TOPIC  ?=
 # load by name.
 BOOT_EXTRA ?=
 
+FORCE:
+
 # ---------------------------------------------------------------- the targets
 .PHONY: all cards world $(BOARDS) kernel uboot \
 	smolutils check import update lock pins nolibc uapi release repro-check \
@@ -746,8 +748,17 @@ STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 # tar --append rather than unpack-and-rebuild so that what tarwak recorded -
 # ownership, modes, the security.capability xattr ping needs - survives a build
 # by an ordinary user. -P because the members are absolute ("/bin/ls").
+# The root records this repository's commit in /etc/version, and a commit
+# changes no file make looks at, so a root built before it would go on saying
+# what it was built from before. .lft-state holds the commit (and whether the
+# tree had changes) and is rewritten only when that differs, which is what the
+# root depends on.
+LFT_STATE := $(shell git rev-parse HEAD 2>/dev/null)$(if $(shell git status --porcelain --untracked-files=no 2>/dev/null),-modified)
+$(BOXO)/.lft-state: FORCE | $(BOXO)
+	$(Q)[ "$$(cat $@ 2>/dev/null)" = "$(LFT_STATE)" ] || echo "$(LFT_STATE)" > $@
+
 $(BOXO)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
-		tools/stamp.py $(CONFIG_MK) | $(BOXO)
+		tools/stamp.py $(CONFIG_MK) $(BOXO)/.lft-state | $(BOXO)
 	$(Q)rm -rf $(BOXO)/rootstage
 	$(Q)mkdir -p $(BOXO)/rootstage
 	@for pair in $(ROOT_EXTRA); do \
