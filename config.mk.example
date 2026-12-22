@@ -27,10 +27,9 @@
 #TARWAK_DIR    = /workspace/src/tarwak
 
 # ------------------------------------------------------------------ import
-# The manifest's URLs are this machine's bare repositories, since most of the
-# pinned commits are nowhere else yet. REPOS_BASE replaces /workspace/git at
-# the front of each.
-#REPOS_BASE = https://github.com/fifteenhex
+# The manifest's URLs are the bench's gitolite. REPOS_BASE replaces
+# ssh://gitolite3@192.168.3.2 at the front of each, to clone from a mirror instead.
+#REPOS_BASE = /workspace/git
 #
 # A kernel clone is gigabytes. LINUX_REFERENCE borrows the objects of a clone
 # already here; LINUX_CHECKOUT=no stops at the objects, which is all anything

@@ -36,7 +36,7 @@ import re
 import subprocess
 import sys
 
-DEFAULT_BASE = "/workspace/git"
+DEFAULT_BASE = "ssh://gitolite3@192.168.3.2"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 

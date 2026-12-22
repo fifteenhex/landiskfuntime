@@ -540,7 +540,7 @@ toolchain-verify:
 # landiskfuntime.repos says what every image is built from; tools/repos.py
 # reads it. See the top of that file for what a pin is and when to move one.
 #
-# REPOS_BASE replaces /workspace/git at the front of every URL in it.
+# REPOS_BASE replaces ssh://gitolite3@192.168.3.2 at the front of every URL in it.
 # LINUX_REFERENCE is an existing linux repository to borrow objects from, so
 # the clone is not gigabytes. LINUX_CHECKOUT=no clones the kernel's objects
 # without checking a tree out, which is all the root needs (nolibc and the
