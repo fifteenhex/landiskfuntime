@@ -58,7 +58,9 @@ def component(name, path):
                 "state": "unknown", "date": ""}
 
     branch = git(path, "rev-parse", "--abbrev-ref", "HEAD") or "?"
-    dirty = git(path, "status", "--porcelain")
+    # Changes to tracked files: build output and caches in a tree are not a
+    # change to what it is, and the rest of landiskfuntime counts the same way.
+    dirty = git(path, "status", "--porcelain", "--untracked-files=no")
     date = git(path, "log", "-1", "--format=%cd", "--date=short") or ""
 
     if branch == "HEAD":
