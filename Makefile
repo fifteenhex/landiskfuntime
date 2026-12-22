@@ -271,6 +271,21 @@ ENV_NOTE_usl5p ?= rootdev picks which of this card's two erofs root \
 HOSTNAME_hdl   ?= landisk
 HOSTNAME_usl5p ?= usl5p
 
+# A board of which there is more than one on the bench names itself instead:
+# <prefix>-<the last three bytes of its MAC>, e.g. usl5p-650d8d, so one image
+# serves every USL-5P and no two of them share a beacon. The MAC is the
+# RTL8139's, from the EEPROM I-O DATA programmed (the SoC has no unique ID and
+# the stock firmware keeps no serial number; the MAC is what it shows too).
+#
+# U-Boot works it out at boot. It does not expand a variable inside another
+# variable's value, so the environment carries @HOST@ wherever the name goes
+# and setargs replaces it, with setexpr, before composing the command line.
+# Empty for a fixed name from HOSTNAME_<board>.
+HOSTNAME_MAC_hdl   ?=
+HOSTNAME_MAC_usl5p ?= usl5p
+host_of     = $(if $(HOSTNAME_MAC_$(1)),@HOST@,$(HOSTNAME_$(1)))
+host_longest = $(if $(HOSTNAME_MAC_$(1)),$(HOSTNAME_MAC_$(1))-000000,$(HOSTNAME_$(1)))
+
 # The console both the ROM and U-Boot use. 9600 is not a choice: it is what the
 # ROM talks at, and the kernel inherits it so that one terminal sees the whole
 # boot.
@@ -631,7 +646,7 @@ $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 	@printf '  env:     %s\n' $@
 	@len=$$(printf 'console=%s root=%s %s panic=10 %s' \
 		'$(CONSOLE)' '$(ROOTDEV_$*)' '$(ROOTARGS_$*)' \
-		'-- $(strip $(call RDARGS,$(HOSTNAME_$*)))' | wc -c); \
+		'-- $(strip $(call RDARGS,$(call host_longest,$*)))' | wc -c); \
 	 if [ "$$len" -gt "$(CMDLINE_MAX)" ]; then \
 		echo "ERROR: $* would boot with a $$len character command line and"; \
 		echo "       the kernel keeps $(CMDLINE_MAX). The tail is dropped in"; \
@@ -645,19 +660,34 @@ $(O)/u-boot-%.env: $(CONFIG_MK) | $(O)
 	@{ \
 	  echo "# U-Boot environment for the LANDISK $*, imported from"; \
 	  echo "# /u-boot.env on the boot partition at every start. One"; \
-	  echo "# name=value per line, no quotes. Built-in defaults apply to"; \
+	  echo "# name=value per line, taken as written. Built-in defaults apply to"; \
 	  echo "# anything left out; see include/configs/landisk.h in U-Boot."; \
 	  echo "#"; \
 	  echo "$(ENV_NOTE_$*)" | fold -s -w 68 | sed 's/^/# /;s/ *$$//'; \
 	  echo "rootdev=$(ROOTDEV_$*)"; \
 	  echo "rootargs=$(ROOTARGS_$*)"; \
-	  echo "rdargs=-- $(strip $(call RDARGS,$(HOSTNAME_$*)))"; \
+	  echo "rdargs=-- $(strip $(call RDARGS,$(call host_of,$*)))"; \
+	  $(if $(HOSTNAME_MAC_$*),$(call env_mac_host,$(HOSTNAME_MAC_$*))) \
 	  echo "#console=$(CONSOLE)"; \
 	  echo "#kernel=/boot/zImage"; \
 	  echo "#ramdisk=/boot/initrd.gz"; \
 	  echo "#othbootargs="; \
 	  echo "#bootdelay=2"; \
 	} > $@
+
+# The lines that turn @HOST@ in rdargs into <prefix>-<MAC suffix>. setargs and
+# setrdargs are U-Boot's own (include/configs/landisk.h), redefined to run
+# sethost first; running it twice is harmless, as the second finds no @HOST@.
+# No regex backreferences: "\1" does not survive env import and the shell's
+# quoting (it came out as a literal 1), so the suffix is made by deleting the
+# first three bytes and then the colons.
+define env_mac_host
+	  echo "# The hostname is $(1)-<last three bytes of the MAC>: @HOST@ in"; \
+	  echo "# rdargs is replaced at boot, before the command line is made."; \
+	  printf '%s\n' 'sethost=setexpr hostsfx sub "^..:..:..:" "" $${ethaddr}; setexpr hostsfx gsub ":" "" $${hostsfx}; setexpr rdargs gsub @HOST@ $(1)-$${hostsfx}'; \
+	  printf '%s\n' 'setargs=run sethost; setenv bootargs console=$${console} root=$${rootdev} $${rootargs} panic=10 $${othbootargs} $${rdargs}'; \
+	  printf '%s\n' 'setrdargs=run sethost; setenv bootargs console=$${console} panic=10 $${othbootargs} $${rdargs}';
+endef
 
 # make keeps these around rather than deleting them as an intermediate: the
 # environment on a card is a thing to read, and a card whose environment can
