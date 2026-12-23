@@ -146,6 +146,13 @@ def is_public(url):
     return url.startswith("https://")
 
 
+# import --shallow: fetch a pinned commit alone, without its history. For a
+# throwaway clone (CI): the build reads trees with git archive and never
+# needs history, and the kernel's is gigabytes. Not for a clone you work in:
+# a shallow fetch into a full clone cuts its history off at that commit.
+SHALLOW = []
+
+
 def need(dest, sha, name, repo, base, what):
     """Make sure commit `sha` is in the clone at dest.
 
@@ -157,7 +164,7 @@ def need(dest, sha, name, repo, base, what):
         return
     # Just that commit and its history, not every branch: GitHub serves any
     # commit reachable from one of its branches.
-    git(dest, "fetch", "-q", url, sha, check=False, quiet=True)
+    git(dest, "fetch", "-q", *SHALLOW, url, sha, check=False, quiet=True)
     if resolve(dest, sha) == sha:
         return
     mirror = repo.get("mirror")
@@ -167,7 +174,7 @@ def need(dest, sha, name, repo, base, what):
           f"fetching it from {mirror}")
     # The commit alone first; a mirror that will not serve a bare commit
     # gets asked for its branches instead.
-    git(dest, "fetch", "-q", mirror, sha, check=False, quiet=True)
+    git(dest, "fetch", "-q", *SHALLOW, mirror, sha, check=False, quiet=True)
     if resolve(dest, sha) != sha:
         git(dest, "fetch", "-q", mirror, "+refs/heads/*:refs/remotes/mirror/*")
     if resolve(dest, sha) != sha:
@@ -214,6 +221,8 @@ def dirty(path):
 
 # -------------------------------------------------------------------- import
 def cmd_import(m, args):
+    if args.shallow:
+        SHALLOW[:] = ["--depth=1"]
     os.makedirs(args.src, exist_ok=True)
     used = {}
     for spec in args.trees:
@@ -443,6 +452,8 @@ def main():
                    help="an existing linux repository to borrow objects from")
     p.add_argument("--no-checkout", action="append", default=[])
     p.add_argument("--checkout", action="append", default=[])
+    p.add_argument("--shallow", action="store_true",
+                   help="pinned commits without their history (throwaway clones)")
     p.add_argument("trees", nargs="*",
                    help="NAME=DIR the build uses; a tree elsewhere is not cloned")
 

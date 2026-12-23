@@ -63,25 +63,72 @@ jobs:
             echo "::warning::SMOL_CI_TOKEN is not set; private repositories cannot be fetched"
           fi
 
+      # The caches are restored and saved as separate steps, each saved as
+      # soon as what it holds is built: actions/cache saves only when the
+      # whole job succeeds, so a build failing later never cached anything.
+      - name: What the caches are keyed on
+        id: keys
+        run: |
+          echo "toolchain=$(sed -n 's/^TOOLCHAIN_SHA256 *?= *//p' Makefile)" >> "$GITHUB_OUTPUT"
+          echo "linux=$(python3 -I tools/repos.py version linux)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the toolchain
+        id: tcache
+        uses: actions/cache/restore@v4
+        with:
+          path: toolchain
+          key: toolchain-${{ steps.keys.outputs.toolchain }}
+
       - name: Toolchain, by its pinned sha256
         run: cp ci/config.mk config.mk && make toolchain
 
+      - name: Save the toolchain
+        if: steps.tcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: toolchain
+          key: toolchain-${{ steps.keys.outputs.toolchain }}
+
+      # Each pinned commit alone, without its history (IMPORT_SHALLOW): the
+      # kernel's history is gigabytes and nothing here reads it. A failure
+      # (a private repository without the token, a commit not pushed yet) is
+      # held until the kernel is built and cached; see the last step.
       - name: Sources, at the commits in the lock
-        run: make import LINUX_CHECKOUT=no
+        id: import
+        continue-on-error: true
+        run: make import LINUX_CHECKOUT=no IMPORT_SHALLOW=yes
 
       - name: Which locked commits are public
+        continue-on-error: true
         run: make public
 
-      - name: Cache the kernel by its locked commit
+      # By the kernel's commit and the compiler: the kernel's configuration
+      # is its own landisk_defconfig, so the commit covers it. A change to
+      # how the Makefile builds the kernel is not in the key; bump the v1 in the key.
+      - name: Restore the kernel
         id: kcache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: out/zImage*
-          key: kernel-${{ hashFiles('landiskfuntime.lock', 'Makefile') }}
+          key: kernel-v1-${{ steps.keys.outputs.linux }}-${{ steps.keys.outputs.toolchain }}
 
       - name: Kernel, from its pin
+        id: kernel
         if: steps.kcache.outputs.cache-hit != 'true'
         run: make kernel
+
+      - name: Save the kernel
+        if: steps.kcache.outputs.cache-hit != 'true' && steps.kernel.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: out/zImage*
+          key: kernel-v1-${{ steps.keys.outputs.linux }}-${{ steps.keys.outputs.toolchain }}
+
+      - name: Stop here if the sources did not all import
+        if: steps.import.outcome == 'failure'
+        run: |
+          echo "::error::make import failed (see that step); the kernel is cached for next time"
+          exit 1
 
       - name: The card, and booted under QEMU as far as its command line
         run: make BOX=${{ env.BOX }} uboot-usl5p cards qemu-check

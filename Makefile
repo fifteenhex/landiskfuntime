@@ -555,8 +555,14 @@ REPOS = python3 -I tools/repos.py $(if $(REPOS_BASE),--base $(REPOS_BASE))
 # Only ever touches trees under SRC, and only the ones the build will use: a
 # tree config.mk points somewhere else is somebody's, checked by `make pins`
 # but never moved, and is not cloned here either.
+# IMPORT_SHALLOW=yes fetches each pinned commit without its history: for CI,
+# where the kernel's history would be most of the time and all of the disk.
+# Not into clones you work in (it cuts their history off at the pin).
+IMPORT_SHALLOW ?=
+
 import:
 	$(REPOS) import --src $(SRC) \
+		$(if $(filter yes,$(IMPORT_SHALLOW)),--shallow) \
 		$(if $(LINUX_REFERENCE),--reference $(LINUX_REFERENCE)) \
 		$(if $(filter no,$(LINUX_CHECKOUT)),--no-checkout linux) \
 		$(if $(filter yes,$(LINUX_CHECKOUT)),--checkout linux) \
