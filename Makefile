@@ -671,7 +671,7 @@ kernel: check
 	fi
 	$(KERNEL_MAKE) $(KDEFCONFIG)
 	$(KERNEL_MAKE) -j$(J) zImage
-	$(Q)cp $(KERNEL_OUT)/arch/sh/boot/zImage $(ZIMAGE)
+	$(Q)mkdir -p $(dir $(ZIMAGE)) && cp $(KERNEL_OUT)/arch/sh/boot/zImage $(ZIMAGE)
 	$(Q)$(KERNEL_MAKE) -s kernelrelease > $(ZIMAGE).release
 	@echo "  kernel:  $(ZIMAGE), $$(stat -c %s $(ZIMAGE)) bytes, $$(cat $(ZIMAGE).release)"
 
