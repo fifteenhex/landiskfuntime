@@ -15,8 +15,14 @@
 # a runner cannot reach; `make public` lists them. Once they are all public
 # this runs unchanged.
 #
-# Repositories that are not public: put a token with read access in the
-# SMOL_CI_TOKEN secret and the clones below use it.
+# PRIVATE REPOSITORIES (smolbus and smolwebui, for now): add a repository
+# secret SMOL_CI_TOKEN (Settings -> Secrets and variables -> Actions) holding
+# a GitHub token that can read them -- a fine-grained personal access token
+# with "Contents: read-only" on those repositories is enough. Every fetch
+# from https://github.com/ then goes through it. Without the secret, or when
+# it runs for a pull request from a fork (which gets no secrets), the build
+# stops at `make import` on the first private repository. `make public`
+# still reports those repositories as not public: it asks without the token.
 
 name: cards
 
@@ -45,12 +51,15 @@ jobs:
             python3-setuptools swig uuid-dev erofs-utils e2fsprogs \
             meson ninja-build curl qemu-system-misc
 
-      - name: The token for private repositories
+      - name: The token for private repositories (secret SMOL_CI_TOKEN)
         env:
           TOKEN: ${{ secrets.SMOL_CI_TOKEN }}
         run: |
           if [ -n "$TOKEN" ]; then
             git config --global url."https://x-access-token:$TOKEN@github.com/".insteadOf "https://github.com/"
+            echo "SMOL_CI_TOKEN set: private repositories are fetched with it"
+          else
+            echo "::warning::SMOL_CI_TOKEN is not set; private repositories cannot be fetched"
           fi
 
       - name: Toolchain, by its pinned sha256

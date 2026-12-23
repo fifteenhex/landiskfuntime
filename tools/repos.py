@@ -175,8 +175,13 @@ def need(dest, sha, name, repo, base, what):
 
 
 # ----------------------------------------------------------------------- git
+# A private repository asked for without credentials must fail, not wait
+# for a password: the mirror is the next thing to try.
+GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+
+
 def git(path, *args, check=True, quiet=False):
-    r = subprocess.run(("git", "-C", path) + args, text=True,
+    r = subprocess.run(("git", "-C", path) + args, text=True, env=GIT_ENV,
                        stdout=subprocess.PIPE,
                        stderr=subprocess.DEVNULL if quiet else None)
     if check and r.returncode:
@@ -197,7 +202,7 @@ def resolve(path, version):
 
 def remote_tip(url, branch):
     out = subprocess.run(("git", "ls-remote", url, f"refs/heads/{branch}"),
-                         text=True, stdout=subprocess.PIPE,
+                         text=True, stdout=subprocess.PIPE, env=GIT_ENV,
                          stderr=subprocess.DEVNULL).stdout.split()
     return out[0] if out else None
 
@@ -359,7 +364,11 @@ def cmd_public(m, args):
     Asks each public url for the commit itself (a shallow fetch, blobs
     left behind, into a throwaway repository): GitHub serves only commits
     reachable from one of its branches, so success means it is there to
-    stay. An entry whose url is not public is reported as such."""
+    stay. An entry whose url is not public is reported as such.
+
+    Asked without credentials (no global or system git config, so no
+    credential helper and no token rewriting urls): a private repository
+    that this machine or a CI runner can read is still not public."""
     import tempfile
     todo = [(name, repo, repo["version"], "commit")
             for name, repo in m["repositories"].items()]
@@ -378,12 +387,13 @@ def cmd_public(m, args):
                 continue
             r = subprocess.run(["git", "-C", tmp, "fetch", "-q", "--depth=1",
                                 "--filter=blob:none", url, sha],
-                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                               env=dict(GIT_ENV, GIT_CONFIG_GLOBAL=os.devnull,
+                                        GIT_CONFIG_NOSYSTEM="1"),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if r.returncode == 0:
                 print(f"  public:  {label:22} {sha[:12]}  on {url}")
             else:
-                print(f"  public:  {label:22} {sha[:12]}  NOT on {url}; only on "
+                print(f"  public:  {label:22} {sha[:12]}  NOT on {url} (or it is private); only on "
                       f"{repo.get('mirror', 'no mirror')}")
                 missing += 1
     print(f"  public:  {len(todo) - missing} of {len(todo)} on public repositories")

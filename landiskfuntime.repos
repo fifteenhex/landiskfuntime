@@ -24,8 +24,9 @@
 # nothing that is not public; the goal is every locked commit on it. Until a
 # commit gets there, `mirror` (the bench's gitolite, which has them all) is
 # where `make import` takes it from, saying so each time. smolbus and
-# smolwebui have no public repository yet, so their url is the gitolite.
-# `make public` lists what is and is not public. REPOS_BASE takes every entry
+# smolwebui are private on GitHub for now: with credentials for them (the CI
+# workflow's SMOL_CI_TOKEN) they come from there, without from the mirror.
+# `make public` lists what is and is not public, and ignores credentials. REPOS_BASE takes every entry
 # from <base>/<name>.git instead:
 #   make import REPOS_BASE=/workspace/git
 # vcstool reads url and version and ignores mirror.
@@ -47,11 +48,13 @@ repositories:
     version: master
   smolbus:              # the bus smolwebui talks over
     type: git
-    url: ssh://gitolite3@192.168.3.2/smolbus.git
+    url: https://github.com/fifteenhex/smolbus.git         # private for now
+    mirror: ssh://gitolite3@192.168.3.2/smolbus.git
     version: e82fc6e7081abfcc2ae2e3076c826827d1f89cdb   # intern-nolibcext-msghdr-20261222
   smolwebui:            # the web page, and the consoles on it
     type: git
-    url: ssh://gitolite3@192.168.3.2/smolwebui.git
+    url: https://github.com/fifteenhex/smolwebui.git       # private for now
+    mirror: ssh://gitolite3@192.168.3.2/smolwebui.git
     version: c796d567f23a0c449ce9fa3b00a4eb9ce2f75167   # intern-console-20261118
   smolmqtt:             # serial2mqtt, beacon, file2mqtt
     type: git

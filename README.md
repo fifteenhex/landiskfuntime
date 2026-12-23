@@ -122,7 +122,10 @@ somewhere that is not the machine that built it:
   its public repository where there is one, and the goal is every locked
   commit there; until then its `mirror`, the bench's gitolite, has it, and
   `make import` says each time it takes one from there. `make public` lists
-  what is and is not public yet, and each release's MANIFEST records it;
+  what is and is not public yet, and each release's MANIFEST records it.
+  Some repositories are private on GitHub for now: git credentials that can
+  read them (the CI workflow takes a token from the `SMOL_CI_TOKEN` secret)
+  get them from there, and without credentials the mirror is used;
 * the cross compiler, by URL and sha256 (`make toolchain`); keep a copy of
   the tarball with the releases, since kernel.org may not keep it forever;
 * every box's settings, in `boxes/`;
