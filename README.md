@@ -74,11 +74,13 @@ $EDITOR config.mk           # only where things are on this machine
 make toolchain              # the pinned cross compiler, checked by sha256
 make import                 # the trees, at the commits in the lock, into ./src
 make kernel                 # the pinned kernel, exported and built out of tree
-make BOX=usl5p-9dc000 uboot-usl5p cards     # that box's card
+make BOX=usl5p uboot-usl5p cards            # the card every USL-5P runs
 ```
 
-A **box** is one physical board, and `boxes/<name>.mk` says what goes on its
-card: which board it is, what it starts at boot, which broker it reports to.
+`boxes/<name>.mk` says what goes on a card: which board it is, what it
+starts at boot, which broker it reports to. Every USL-5P runs the one image
+`boxes/usl5p.mk` and names itself after its MAC; `boxes/usl5p-bridges.mk` is
+the first box as it is today, until it moves to that image.
 They are committed, so a card can be rebuilt from this repository alone;
 `config.mk` says only where things are on the machine doing the build. Each
 box builds in `$(O)/<box>/`, and what boxes share (kernel, U-Boot, component

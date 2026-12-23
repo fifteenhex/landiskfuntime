@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Build every box's card from this repository alone, boot it under QEMU as
+# Build the USL-5P card from this repository alone, boot it under QEMU as
 # far as the command line it would give the kernel, and keep the release as
 # an artifact.
 #
@@ -34,10 +34,11 @@ on:
 jobs:
   cards:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        box: [usl5p, usl5p-9dc000]
+    # One image: every USL-5P runs boxes/usl5p.mk and names itself after its
+    # MAC. boxes/usl5p-bridges.mk, the first box as it is until it moves to
+    # this image, is not built here.
+    env:
+      BOX: usl5p
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,15 +84,15 @@ jobs:
         run: make kernel
 
       - name: The card, and booted under QEMU as far as its command line
-        run: make BOX=${{ matrix.box }} uboot-usl5p cards qemu-check
+        run: make BOX=${{ env.BOX }} uboot-usl5p cards qemu-check
 
       - name: Release
         run: |
-          make BOX=${{ matrix.box }} uboot-usl5p release
+          make BOX=${{ env.BOX }} uboot-usl5p release
           ls -la out/release/*
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.box }}
+          name: ${{ env.BOX }}
           path: out/release/
           retention-days: 30

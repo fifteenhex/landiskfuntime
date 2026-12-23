@@ -29,7 +29,7 @@ O ?= out
 # builds; boxes/<name>.mk says what goes on one box's card, and is committed,
 # so that a card can be rebuilt from this repository alone.
 #
-#   make BOX=usl5p-9dc000           that box's image, in $(O)/usl5p-9dc000/
+#   make BOX=usl5p                  the image every USL-5P runs, in $(O)/usl5p/
 #
 # What only that box has - its environment, its root, its image - is built in
 # BOXO, a directory of its own, so that two boxes never share a file whose
@@ -924,7 +924,7 @@ $(ZIMAGE):
 # ------------------------------------------------------------------ release
 # One box's card, packaged so it can be traced back and built again:
 #
-#   make release BOX=usl5p-9dc000
+#   make release BOX=usl5p
 #
 # writes RELEASE_DIR/<box>-<landiskfuntime commit>/ with the image (gzip -n,
 # so no name or time is stored in it), a MANIFEST of everything that went into

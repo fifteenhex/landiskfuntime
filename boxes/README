@@ -1,4 +1,7 @@
-One file per physical board: `make BOX=<name>` builds that box's card.
+One file per IMAGE: `make BOX=<name>` builds that card. Every USL-5P runs the
+one image `usl5p` and names itself after its MAC, so a new box needs no file
+here; a file of its own is for a box that has to differ, and there should be
+as few of those as possible.
 
 A box file says what goes on one box - which board it is (BOX_BOARD), what
 it starts at boot, which broker it reports to - and nothing about the
@@ -7,12 +10,13 @@ config.mk and assigns with `=`, so what it says wins over config.mk and over
 the Makefile's defaults; a variable on the make command line still wins over
 it.
 
-Name a box after the hostname it will have. A board with HOSTNAME_MAC_<board>
-set names itself <prefix>-<last three bytes of its MAC> at boot, so a new box
-of that kind is named after its MAC (its first beacon says which).
+A board with HOSTNAME_MAC_<board> set names itself <prefix>-<last three
+bytes of its MAC> at boot (its first beacon says which).
 
-    usl5p           the first USL-5P: the bench's console bridges
-    usl5p-9dc000    the second USL-5P: a plain box
+    usl5p           every USL-5P (usl5p-9dc000 runs it)
+    usl5p-bridges   TEMPORARY: the first USL-5P as it is today, hostname
+                    usl5p, with the bench's console bridges; goes when that
+                    box moves to `usl5p`
 
 What a box file can set (the Makefile has the details beside each default):
 
