@@ -241,13 +241,19 @@ SMOLBUS_DIR   ?= $(SRC)/smolbus
 # puts those same consoles on the web page, is built against smolmqtt.
 SMOLMQTT_DIR  ?= $(SRC)/smolmqtt
 
+# nanopb, for smolmqtt's bridged (the serial bridge provider) and bridgectl:
+# their messages are protobuf. Only its C runtime is compiled in; the
+# generated bridge.pb.[ch] are committed in smolmqtt, so no protoc here.
+NANOPB_DIR    ?= $(SRC)/nanopb
+
 # How every smol* project here is built: one arch, one toolchain, and paths to
 # the siblings. NOPIE because upstream nolibc cannot self-relocate yet.
 SMOL_MAKE = $(MAKE) SMOL_ARCH=$(SMOL_CPU) NOPIE=1 \
 	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
 	NOLIBCDIR=$(abspath $(NOLIBCDIR)) \
 	NOLIBCEXTDIR=$(abspath $(NOLIBCEXTDIR)) \
-	SMOLUTILSDIR=$(abspath $(SMOLUTILS_DIR)) TARWAK=$(abspath $(TARWAK))
+	SMOLUTILSDIR=$(abspath $(SMOLUTILS_DIR)) TARWAK=$(abspath $(TARWAK)) \
+	NANOPBDIR=$(abspath $(NANOPB_DIR))
 
 ifneq ($(strip $(SMOLWEBUI_DIR)),)
 ROOT_TARS += $(O)/smolbus.$(SMOL_CPU).tar $(O)/smolwebui.$(SMOL_CPU).tar
@@ -596,6 +602,7 @@ public:
 TREES = u-boot=$(UBOOT_SRC) linux=$(KERNEL_SRC) smolutils=$(SMOLUTILS_DIR) \
 	smolbus=$(if $(SMOLWEBUI_DIR),$(SMOLBUS_DIR)) \
 	smolwebui=$(SMOLWEBUI_DIR) smolmqtt=$(SMOLMQTT_DIR) \
+	nanopb=$(if $(SMOLMQTT_DIR),$(NANOPB_DIR)) \
 	nolibc-extensions=$(NOLIBCEXTDIR) tarwak=$(TARWAK_DIR)
 
 # Every tree the build uses against its pin. A tree on the wrong commit, or
@@ -750,6 +757,7 @@ STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 		   smolbus=$(abspath $(SMOLBUS_DIR)) \
 		   smolwebui=$(abspath $(SMOLWEBUI_DIR)) \
 		   smolmqtt=$(abspath $(SMOLMQTT_DIR)) \
+		   nanopb=$(abspath $(NANOPB_DIR)) \
 		   nolibc=$(abspath $(NOLIBCDIR)) \
 		   nolibc-extensions=$(abspath $(NOLIBCEXTDIR)) \
 		   tarwak=$(abspath $(TARWAK_DIR)) \

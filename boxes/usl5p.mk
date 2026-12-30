@@ -12,4 +12,10 @@ BOX_BOARD = usl5p
 HOSTNAME_MAC_usl5p = usl5p
 
 BEACON_BROKER = 192.168.2.2
-MINIONS =
+
+# bridged: the serial bridge provider. It reports the USB-serial adapters
+# plugged into the box on clank/bridges/<hostname>/state and runs a
+# serial2mqtt on one when a client asks (bridgectl, clankercontrol). No
+# bridge is started at boot: they are brought up on demand, by USB path or
+# serial number, so the ttyUSB numbering no longer matters.
+MINIONS = /bin/bridged,192.168.2.2

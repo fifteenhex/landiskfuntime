@@ -56,11 +56,16 @@ repositories:
     url: https://github.com/fifteenhex/smolwebui.git       # private for now
     mirror: ssh://gitolite3@192.168.3.2/smolwebui.git
     version: c796d567f23a0c449ce9fa3b00a4eb9ce2f75167   # intern-console-20261118
-  smolmqtt:             # serial2mqtt, beacon, file2mqtt
+  smolmqtt:             # serial2mqtt, beacon, file2mqtt, bridged
     type: git
     url: https://github.com/fifteenhex/smolmqtt.git
     mirror: ssh://gitolite3@192.168.3.2/smolmqtt.git
-    version: master
+    version: bd1019d6c1a1228734b462d430def267669868a4   # intern-bridged-usl5p-20261230: bridged, the keepalive
+  nanopb:               # protobuf runtime for bridged and bridgectl
+    type: git
+    url: https://github.com/nanopb/nanopb.git
+    mirror: ssh://gitolite3@192.168.3.2/nanopb.git
+    version: 225560dd7238906f5d33f0cf4d5814c86231f4a4   # master
   nolibc-extensions:    # what nolibc does not have yet
     type: git
     url: https://github.com/fifteenhex/nolibc-extensions.git
