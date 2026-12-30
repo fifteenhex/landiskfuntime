@@ -60,7 +60,7 @@ repositories:
     type: git
     url: https://github.com/fifteenhex/smolmqtt.git
     mirror: ssh://gitolite3@192.168.3.2/smolmqtt.git
-    version: bd1019d6c1a1228734b462d430def267669868a4   # intern-bridged-usl5p-20261230: bridged, the keepalive
+    version: ce8b32753d15ac57c0213ed29fd8758a3730dbf9   # intern-bridged-20261230: bridged, pacing, the keepalive
   nanopb:               # protobuf runtime for bridged and bridgectl
     type: git
     url: https://github.com/nanopb/nanopb.git

@@ -6,7 +6,7 @@ linux              cd3e748b9543b6efd8fb5140c60b44d41e2f47a7  # pinned
 smolutils          defe566b7ea24a15bf7386cc1c023ed6f9c48cd7  # master
 smolbus            e82fc6e7081abfcc2ae2e3076c826827d1f89cdb  # pinned
 smolwebui          c796d567f23a0c449ce9fa3b00a4eb9ce2f75167  # pinned
-smolmqtt           bd1019d6c1a1228734b462d430def267669868a4  # pinned
+smolmqtt           ce8b32753d15ac57c0213ed29fd8758a3730dbf9  # pinned
 nanopb             225560dd7238906f5d33f0cf4d5814c86231f4a4  # pinned
 nolibc-extensions  a5da0c8ee6efa262792739a6f1c9a5ee018fb22b  # main
 tarwak             fca9059733c89e50c73a81eb918e08dff491997d  # master
