@@ -2,14 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0
 """Build a bootable LANDISK disk image.
 
-The start of it is not ours to choose. SH-IPL+g, the ROM monitor in the
-board's flash, reads LBA 0 of the disk it booted from into RAM and jumps
-there. So sector 0 is both code and partition table - the SPL's own boot stub
-with our table merged into its last 66 bytes - and the rest of the SPL follows
-in the sectors the stub reads. Only then does anything resembling a normal
-disk start.
+SH-IPL+g, the ROM monitor in the board's flash, reads LBA 0 of the disk into
+RAM and jumps there. So sector 0 is both code and partition table - the SPL's
+boot stub with the partition table merged into its last 66 bytes - and the
+rest of the SPL follows in the sectors the stub reads.
 
-    LBA 0           sector 0 of u-boot-spl.bin, our partition table in it
+    LBA 0           sector 0 of u-boot-spl.bin, the partition table in it
     LBA 1..127      the rest of u-boot-spl.bin (the stub reads 127 sectors)
     LBA 128..2047   unused; no partition may start below 128
     LBA 2048..      the partitions named by --part
@@ -18,20 +16,18 @@ The first filesystem partition holds u-boot.img, which the SPL finds there by
 name: it has either FAT or ext4 linked into it, and the DOS partition table,
 so nothing past sector 0 is at a fixed offset. See README.md.
 
-Three details are not obvious and each will cost an afternoon if missed:
+Three details that are not obvious:
 
-  * An ext4 boot partition must leave metadata_csum off, or U-Boot's own ext4
-    writer cannot update the files in it and `ext4write` fails with
-    "** Error ext4fs_write() **" - which is how a kernel is replaced on a
-    board whose only other input is a serial console.
+  * An ext4 boot partition must leave metadata_csum off, or U-Boot's ext4
+    writer fails with "** Error ext4fs_write() **" and `ext4write` cannot
+    replace the kernel.
 
   * sfdisk and friends write a fresh MBR bootstrap, which here is the SPL's
-    boot code. That is why this builds sector 0 itself, and checks afterwards
-    that the bytes below the partition table still match the SPL.
+    boot code. So this builds sector 0 itself, and checks afterwards that the
+    bytes below the partition table still match the SPL.
 
-  * mke2fs -d and mcopy record the ownership of the staging tree, so a card
-    built by an ordinary user carries that user's numeric uid. ext4 gets it
-    set back to root; FAT has no ownership to get wrong.
+  * mke2fs -d records the ownership of the staging tree, so ext4 gets it set
+    back to root. FAT has no ownership.
 """
 import argparse
 import hashlib
@@ -50,9 +46,8 @@ MIB = 1 << 20
 PART_TABLE = 0x1be          # the four 16-byte entries in sector 0
 ALIGN = 2048                # partitions start on a 1 MiB boundary
 
-# MBR partition type per filesystem. A raw erofs is a Linux filesystem as far
-# as the table is concerned; the FAT ones are the LBA variants, since nothing
-# here is going to be read through the BIOS.
+# MBR partition type per filesystem; a raw erofs is Linux, FAT the LBA
+# variants.
 PART_TYPE = {"ext4": 0x83, "raw": 0x83, "fat16": 0x0e, "fat32": 0x0c}
 
 # mtools refuses to touch anything that does not look like a floppy otherwise

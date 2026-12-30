@@ -157,8 +157,8 @@ def need(dest, sha, name, repo, base, what):
     """Make sure commit `sha` is in the clone at dest.
 
     From the entry's url if it has it, else from its mirror, saying so:
-    a commit that is only on the mirror is one a rebuild from public
-    sources would not find, and that is never to be quiet."""
+    a commit only on the mirror is one a rebuild from public sources would
+    not find."""
     url = url_of(name, repo, base)
     if resolve(dest, sha) == sha:
         return
@@ -280,8 +280,8 @@ def cmd_import(m, args):
                 need(dest, m["nolibc"]["version"], name, repo, args.base,
                      "nolibc pin")
             if not checkout:
-                # Objects only: enough for git archive, which is all the root
-                # needs from the kernel. `make kernel` wants a checkout.
+                # Objects only: enough for git archive, which is all the
+                # build needs from the kernel.
                 print(f"           {name} at {sha[:12]}, objects only "
                       f"(LINUX_CHECKOUT=yes for a tree)")
                 continue

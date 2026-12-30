@@ -1,35 +1,25 @@
-# landiskfuntime.repos -- what every image here is built from.
+# landiskfuntime.repos -- what every image is built from.
 #
-#   make import     clone into ./src whatever is not there, and put every
-#                   tree in ./src on its pin
-#   make pins       say whether the trees the build will use are on their
-#                   pins; `make check` runs it before every build
+#   make import     clone into ./src what is not there, and put every tree in
+#                   ./src on the commit in landiskfuntime.lock
+#   make pins       whether the trees the build uses are on those commits;
+#                   `make check` runs it before every build
+#   make update     branches to their tips, and a new lock
 #
-# vcstool/vcs2l format, so `vcs import src < landiskfuntime.repos` works
-# too, but nothing here needs either: tools/repos.py reads this file.
+# vcstool format (`vcs import src < landiskfuntime.repos` works too, and
+# ignores `mirror`), read here by tools/repos.py.
 #
-# A version is a branch when everything this needs is on that branch, and a
-# commit when it is not yet. The commit is the one the board runs; the
-# branch it came from is in the comment beside it. Move a commit pin to a
-# branch once the branch has it, and check by building: the root's
-# /etc/version lists the sha256 of every file, so two roots can be compared
-# file by file.
+# A version is a branch when everything needed is on that branch, and a
+# commit, with the branch it is on in the comment, until it is. The exact
+# commits are in landiskfuntime.lock.
 #
-# The exact commits are in landiskfuntime.lock. The first lock matched what
-# the USL-5P was running (its root's /etc/version, the kernel's and U-Boot's
-# version strings); since then nolibc-extensions tracks main again and
-# smolbus moved with it (see git log).
-#
-# Every url is the public repository where there is one, so a rebuild needs
-# nothing that is not public; the goal is every locked commit on it. Until a
-# commit gets there, `mirror` (the bench's gitolite, which has them all) is
-# where `make import` takes it from, saying so each time. smolbus and
-# smolwebui are private on GitHub for now: with credentials for them (the CI
-# workflow's SMOL_CI_TOKEN) they come from there, without from the mirror.
-# `make public` lists what is and is not public, and ignores credentials. REPOS_BASE takes every entry
-# from <base>/<name>.git instead:
-#   make import REPOS_BASE=/workspace/git
-# vcstool reads url and version and ignores mirror.
+# Each url is the public repository where there is one. A locked commit not
+# there yet is fetched from `mirror`, and `make import` says so; `make public`
+# lists which commits are public. smolbus and smolwebui are private on GitHub
+# for now and need git credentials that can read them (CI: the SMOL_CI_TOKEN
+# secret); without, the mirror is used. REPOS_BASE takes every entry from
+# <base>/<name>.git instead:
+#   make import REPOS_BASE=/path/to/mirrors
 repositories:
   linux:                # the kernel; its UAPI headers go into the root's build too
     type: git
@@ -77,14 +67,9 @@ repositories:
     mirror: ssh://gitolite3@192.168.3.2/tarwak.git
     version: master
 
-# Not a repository of its own: nolibc is a directory of the kernel's
-# repository, exported with git archive. It is pinned on its own line so it
-# can differ from the kernel, which it did while neither linux master nor the
-# kernel could build an SH root (their nolibc's bsr to _start_c does not
-# reach; "displacement to defined symbol _start_c overflows 12-bit field").
-# The kernel branch now carries the fix, "tools/nolibc: Add a sub-section for
-# the crt code", so it is the kernel's own commit.
-# vcstool ignores this section.
+# nolibc is a directory of the kernel's repository, exported with git archive.
+# It has its own pin so it can differ from the kernel's. vcstool ignores this
+# section.
 nolibc:
   from: linux
   path: tools/include/nolibc

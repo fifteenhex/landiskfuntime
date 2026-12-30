@@ -2,27 +2,19 @@
 #
 # Build the USL-5P card from this repository alone, boot it under QEMU as
 # far as the command line it would give the kernel, and keep the release as
-# an artifact.
-#
-# Everything comes from the repository: the toolchain from kernel.org by the
-# sha256 the Makefile pins (`make toolchain`), the sources at the commits in
-# landiskfuntime.lock (`make import`, from GitHub via REPOS_BASE), the kernel
-# exported from its pin and built out of tree (`make kernel`), and each box's
+# an artifact. The toolchain comes from kernel.org by its pinned sha256, the
+# sources from their urls at the commits in landiskfuntime.lock, and the box
 # settings from boxes/. ci/config.mk only says where things go on a runner.
 #
-# NOT YET RUNNABLE AS IS: the manifest's urls are the public repositories,
-# but some locked commits are only on the bench's gitolite (the mirror), which
-# a runner cannot reach; `make public` lists them. Once they are all public
-# this runs unchanged.
+# Every locked commit has to be on GitHub; `make public` lists any that are
+# not (a runner cannot reach the mirror).
 #
-# PRIVATE REPOSITORIES (smolbus and smolwebui, for now): add a repository
-# secret SMOL_CI_TOKEN (Settings -> Secrets and variables -> Actions) holding
-# a GitHub token that can read them -- a fine-grained personal access token
-# with "Contents: read-only" on those repositories is enough. Every fetch
-# from https://github.com/ then goes through it. Without the secret, or when
-# it runs for a pull request from a fork (which gets no secrets), the build
-# stops at `make import` on the first private repository. `make public`
-# still reports those repositories as not public: it asks without the token.
+# Private repositories (smolbus and smolwebui): add a repository secret
+# SMOL_CI_TOKEN (Settings -> Secrets and variables -> Actions) with a GitHub
+# token that can read them, e.g. a fine-grained personal access token with
+# "Contents: read-only" on those repositories. Every fetch from
+# https://github.com/ then uses it. Without it, and for pull requests from
+# forks (which get no secrets), the build stops at `make import`.
 
 name: cards
 
@@ -62,9 +54,8 @@ jobs:
             echo "::warning::SMOL_CI_TOKEN is not set; private repositories cannot be fetched"
           fi
 
-      # The caches are restored and saved as separate steps, each saved as
-      # soon as what it holds is built: actions/cache saves only when the
-      # whole job succeeds, so a build failing later never cached anything.
+      # Restore and save are separate steps, each saved as soon as what it
+      # holds is built: actions/cache alone saves only when the job succeeds.
       - name: What the caches are keyed on
         id: keys
         run: |
@@ -88,10 +79,8 @@ jobs:
           path: toolchain
           key: toolchain-${{ steps.keys.outputs.toolchain }}
 
-      # Each pinned commit alone, without its history (IMPORT_SHALLOW): the
-      # kernel's history is gigabytes and nothing here reads it. A failure
-      # (a private repository without the token, a commit not pushed yet) is
-      # held until the kernel is built and cached; see the last step.
+      # Each pinned commit without its history (IMPORT_SHALLOW). A failure
+      # is held until the kernel is built and cached; see the last step.
       - name: Sources, at the commits in the lock
         id: import
         continue-on-error: true
@@ -101,9 +90,9 @@ jobs:
         continue-on-error: true
         run: make public
 
-      # By the kernel's commit and the compiler: the kernel's configuration
-      # is its own landisk_defconfig, so the commit covers it. A change to
-      # how the Makefile builds the kernel is not in the key; bump the v1 in the key.
+      # Keyed by the kernel's commit (which includes landisk_defconfig) and
+      # the compiler. A change to how the Makefile builds the kernel is not
+      # in the key; bump the v1.
       - name: Restore the kernel
         id: kcache
         uses: actions/cache/restore@v4

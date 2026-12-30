@@ -1,12 +1,11 @@
-# The last host known to build every box's card from this repository, as
+# The last host known to build every card from this repository, as
 # tools/hostinfo.sh reports it. Not a requirement: what worked. Each
 # release's MANIFEST carries the same for the host that built it.
 #
-# Verified 2026-12-22 at landiskfuntime 2ed4c42 and after: make toolchain,
-# make import, make kernel, and for each USL-5P box file then present the card,
-# qemu-check and release. If a later host cannot, this is what to recreate
-# (snapshot.debian.org has Debian as it was on that date); the cross
-# compiler is not part of it, being pinned and fetched by `make toolchain`.
+# Verified 2026-12-30 at landiskfuntime 8cb0021: make toolchain, import,
+# kernel, and for boxes/usl5p.mk the card, qemu-check and release. If a later
+# host cannot build it, recreate this one (snapshot.debian.org has Debian as
+# it was on that date). The cross compiler is pinned separately.
 
 os                    Debian GNU/Linux forky/sid
 kernel                Linux 7.2.12+deb14-amd64 x86_64

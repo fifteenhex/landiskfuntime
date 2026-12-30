@@ -2,11 +2,10 @@
 """FAT16 without mtools or dosfstools: a writer for a fresh filesystem, and
 a separate reader to check it.
 
-The USL-5P's boot partition is FAT16 because its SPL reads u-boot.img out of
-it, and building one used to need mkfs.vfat and mcopy. Both are host
-packages, which are not always installable where a card is built. A FAT16
-with a handful of files in it is a boot sector, two copies of the FAT, a
-root directory and contiguous files, so it is written here directly.
+The USL-5P's boot partition is FAT16, which its SPL reads u-boot.img out of.
+A FAT16 with a handful of files is a boot sector, two copies of the FAT, a
+root directory and contiguous files, so it is written here directly rather
+than with mkfs.vfat and mcopy.
 
 It is also deterministic: the volume serial and every timestamp are fixed
 (SOURCE_DATE_EPOCH if set), so the same files make the same bytes.

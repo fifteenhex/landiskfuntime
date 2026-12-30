@@ -1,60 +1,55 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copy to config.mk. It says where things are on the machine doing the build
-# and nothing about what goes on a card: that is boxes/<name>.mk, committed,
-# so that a card is rebuilt from this repository alone. Every setting here has
-# a default in the Makefile; set only what is different on this machine.
+# Copy to config.mk. It says where things are on the machine doing the build;
+# what goes on a card is in boxes/<name>.mk. Every setting has a default in
+# the Makefile; set only what differs here.
 
 # ---------------------------------------------------------------- toolchain
-# Where `make toolchain` keeps the pinned kernel.org cross compiler's tarball
-# and unpacks it. A directory that already holds that tarball, unpacked beside
-# it, is used as it is. CROSS_COMPILE is derived from it; set CROSS_COMPILE
-# only to use another compiler, which `make check` still holds to the pinned
-# version and target.
-#TOOLCHAIN_DIR = /workspace/home/dev/toolchains
+# Where `make toolchain` keeps and unpacks the pinned cross compiler's
+# tarball; a directory that already has both is used as it is. Set
+# CROSS_COMPILE only to use another compiler, which `make check` still holds
+# to the pinned version and target.
+#TOOLCHAIN_DIR = /opt/landiskfuntime/toolchain
 
 # ------------------------------------------------------------------- trees
-# Every tree defaults to src/<name>, where `make import` clones it at the
-# commit in landiskfuntime.lock. Set one only to build from a tree of your
-# own; `make check` then says whether it is on that commit.
-#UBOOT_SRC     = /workspace/home/dev/obj/ub-usl5p
-#KERNEL_SRC    = /workspace/src/linux-landisk
-#SMOLUTILS_DIR = /workspace/src/smolutils
-#SMOLBUS_DIR   = /workspace/src/smolbus
-#SMOLWEBUI_DIR = /workspace/src/smolwebui
-#SMOLMQTT_DIR  = /workspace/src/smolmqtt
-#NOLIBCEXTDIR  = /workspace/src/nolibc-extensions
-#TARWAK_DIR    = /workspace/src/tarwak
+# Every tree defaults to src/<name>, cloned by `make import` at the commit in
+# landiskfuntime.lock. Set one to build from a tree of your own; `make check`
+# then says whether it is on that commit.
+#UBOOT_SRC     = /path/to/u-boot
+#KERNEL_SRC    = /path/to/linux
+#SMOLUTILS_DIR = /path/to/smolutils
+#SMOLBUS_DIR   = /path/to/smolbus
+#SMOLWEBUI_DIR = /path/to/smolwebui
+#SMOLMQTT_DIR  = /path/to/smolmqtt
+#NANOPB_DIR    = /path/to/nanopb
+#NOLIBCEXTDIR  = /path/to/nolibc-extensions
+#TARWAK_DIR    = /path/to/tarwak
 
 # ------------------------------------------------------------------ import
-# Each entry comes from its url, the public repository where there is one,
-# and a locked commit not there yet from its mirror, the bench's gitolite.
-# REPOS_BASE takes every entry from <base>/<name>.git instead.
-#REPOS_BASE = /workspace/git
+# Each entry comes from its url, or a locked commit not there yet from its
+# mirror. REPOS_BASE takes every entry from <base>/<name>.git instead.
+#REPOS_BASE = /path/to/mirrors
 #
-# A kernel clone is gigabytes. LINUX_REFERENCE borrows the objects of a clone
-# already here; LINUX_CHECKOUT=no stops at the objects, which is all anything
-# here needs: the kernel, nolibc and the UAPI headers are all exported from
-# the repository by git archive.
-#LINUX_REFERENCE = /workspace/git/linux.git
+# LINUX_REFERENCE borrows the objects of a linux clone already here;
+# LINUX_CHECKOUT=no stops at the objects, which is all the build needs (the
+# kernel, nolibc and the UAPI headers come out by git archive).
+#LINUX_REFERENCE = /path/to/linux.git
 #LINUX_CHECKOUT  = no
 #
-# A tree on the wrong commit, or with changes in it, stops the build. warn
+# A tree on the wrong commit, or with changes in it, stops the build; warn
 # reports it and goes on.
 #PINS = warn
 
 # ------------------------------------------------------------------ output
 # Builds go in O, a box's own files in O/<box>. The kernel's exported tree
-# (~700 MB) and its objects (~200 MB) go in KERNEL_TREE and KERNEL_OUT, under
-# O by default; they are temporary, only O/zImage is kept, so on a machine
-# short of disk put them somewhere that is.
-#O           = /workspace/home/dev/obj/lft
+# (~700 MB) and objects (~200 MB) are temporary; only O/zImage is kept, so
+# KERNEL_TREE and KERNEL_OUT can be on scratch space.
+#O           = out
 #KERNEL_TREE = /tmp/lft-linux-src
 #KERNEL_OUT  = /tmp/lft-kernel
 #J = 8
 
 # -------------------------------------------------------------------- qemu
-# `make qemu-check` boots a card to the U-Boot prompt with no board: QEMU's
-# r2d (any qemu-system-sh4) and the fake ROM in tools/qemu-ipl, which is
-# built from source.
-#QEMU        = /workspace/home/dev/obj/qemu-sh4/qemu-system-sh4
+# `make qemu-check` uses QEMU's r2d machine and the fake ROM built from
+# tools/qemu-ipl.
+#QEMU = qemu-system-sh4

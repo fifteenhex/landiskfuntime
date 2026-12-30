@@ -1,41 +1,34 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # landiskfuntime: bootable disk images for the I-O DATA LANDISK boxes, built
-# from mainline-ish U-Boot, a mainline-ish kernel and smolutils. Two boards,
-# one image each:
+# from U-Boot, Linux and smolutils. Two boards, one image each:
 #
 #   hdl     the HDL series (SH7751R, disk on an Artop IDE controller on PCI).
 #           The image is the front of a disk: SPL, then a 64 MiB boot
-#           partition. Whatever the disk holds behind that is yours.
+#           partition. The root is an erofs initrd.
 #   usl5p   the USL-5P (same board, no PCI IDE; it boots from the
-#           CompactFlash socket on area 5). The image is sized to the card,
-#           so it has to be told how big the card is.
+#           CompactFlash socket on area 5). The image is SPL, a FAT boot
+#           partition and two erofs root partitions, A and B.
 #
-# Both boot the same way and to the same place: ROM -> SPL -> U-Boot -> kernel
-# with an erofs initrd, up to a shell on the serial console. See README.md.
+# Both boot ROM -> SPL -> U-Boot -> kernel, to a shell on the serial console.
+# See README.md.
 #
-# Copy config.mk.example to config.mk and set the toolchain, then `make
-# import` for the trees landiskfuntime.repos pins; `make world` then builds
-# everything, and `make` on its own assembles the images out of what is
-# already built.
+# `make toolchain import kernel`, then `make BOX=usl5p uboot-usl5p cards`.
 
 -include config.mk
 
 O ?= out
 
 # ---------------------------------------------------------------------- boxes
-# A box is one physical board: which board it is, what it runs at boot, which
-# broker it talks to. config.mk says where things are on the machine that
-# builds; boxes/<name>.mk says what goes on one box's card, and is committed,
-# so that a card can be rebuilt from this repository alone.
+# boxes/<name>.mk says what goes on a card: which board, what it starts at
+# boot, which broker it reports to. config.mk says only where things are on
+# the build machine.
 #
 #   make BOX=usl5p                  the image every USL-5P runs, in $(O)/usl5p/
 #
-# What only that box has - its environment, its root, its image - is built in
-# BOXO, a directory of its own, so that two boxes never share a file whose
-# content differs between them (make would not notice the switch). What every
-# box of a board shares - the kernel, U-Boot, the component tarballs - stays
-# in O.
+# What differs per box (environment, root, image) is built in BOXO, so two
+# boxes never share a file whose content differs; what they share (kernel,
+# U-Boot, component tarballs) stays in O.
 BOX ?=
 ifneq ($(strip $(BOX)),)
 ifeq ($(wildcard boxes/$(BOX).mk),)
@@ -57,19 +50,15 @@ endif
 
 BOARDS = hdl usl5p
 
-# A change to config.mk changes what goes into an image - which kernel, which
-# root, what the environment says - without changing any file in it, so the
-# images have to depend on it. Same for this Makefile, which is where the
-# defaults live.
+# config.mk, this Makefile and the box file change what goes into an image
+# without changing any input file, so the images depend on them.
 CONFIG_MK = $(wildcard config.mk) Makefile $(if $(BOX),boxes/$(BOX).mk)
 
 # ------------------------------------------------------------ reproducibility
-# Everything that would otherwise put the time of the build into an image:
-# U-Boot's version string, smold's "smolutils init (<date>)", the kernel's
-# version, the FAT boot partition's timestamps. All take it from here, so the
-# same pins make the same bytes. It is the date of the last commit to move a
-# pin, which is the date the sources became what they are; set it in the
-# environment to override.
+# The time that goes into an image instead of the build's: U-Boot's version
+# string, smold's banner, the kernel's version, the FAT timestamps. It is the
+# date of the last commit to landiskfuntime.repos; set it in the environment
+# to override.
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
 SOURCE_DATE_EPOCH := $(shell git log -1 --format=%ct -- landiskfuntime.repos 2>/dev/null)
 endif
@@ -86,18 +75,14 @@ KBUILD_BUILD_VERSION   ?= 1
 export KBUILD_BUILD_TIMESTAMP KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION
 
 # ---------------------------------------------------------------- toolchain
-# The compiler is part of what a card is built from, so it is pinned like the
-# sources: kernel.org's crosstool build of GCC and binutils with no libc,
-# which is all the kernel, U-Boot and nolibc need, fetched by `make toolchain`
-# and checked against TOOLCHAIN_SHA256. The tarball is kept in TOOLCHAIN_DIR,
-# so `make toolchain-verify` can say whether an installed compiler is still
-# byte for byte what it unpacked.
+# kernel.org's crosstool GCC and binutils, no libc, fetched by `make
+# toolchain` and checked against TOOLCHAIN_SHA256. The tarball stays in
+# TOOLCHAIN_DIR so `make toolchain-verify` can compare an installed compiler
+# with it.
 #
-# TOOLCHAIN_SHA256 is the sha256 of the tarball this repository's cards have
-# been built with (16.2.0, as unpacked on the build VM). It has not yet been
-# compared with kernel.org's signed list,
+# TOOLCHAIN_SHA256 has not been checked against kernel.org's signed list,
 #   https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/16.2.0/sha256sums.asc
-# which is the thing to do when bumping it.
+# Do that when changing it.
 TOOLCHAIN_VER    ?= 16.2.0
 TOOLCHAIN_TARGET ?= sh4-linux
 TOOLCHAIN_HOST   ?= x86_64
@@ -107,9 +92,8 @@ TOOLCHAIN_TAR     = $(TOOLCHAIN_HOST)-gcc-$(TOOLCHAIN_VER)-nolibc-$(TOOLCHAIN_TA
 TOOLCHAIN_URL     = https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/$(TOOLCHAIN_HOST)/$(TOOLCHAIN_VER)/$(TOOLCHAIN_TAR)
 TOOLCHAIN_ROOT    = $(abspath $(TOOLCHAIN_DIR))/gcc-$(TOOLCHAIN_VER)-nolibc/$(TOOLCHAIN_TARGET)
 
-# Point it somewhere else in config.mk and `make check` still insists on the
-# pinned version and target; only `make toolchain-verify` can say it is the
-# same build.
+# Set elsewhere in config.mk, `make check` still requires the pinned version
+# and target; `make toolchain-verify` checks the binaries.
 CROSS_COMPILE ?= $(TOOLCHAIN_ROOT)/bin/$(TOOLCHAIN_TARGET)-
 
 # ------------------------------------------------------------------- pieces
@@ -122,62 +106,50 @@ UBOOT_SRC     ?= $(SRC)/u-boot
 KERNEL_SRC    ?= $(SRC)/linux
 SMOLUTILS_DIR ?= $(SRC)/smolutils
 
-# smolutils' build wants these. Both come out of the kernel's repository by
-# git archive, at their pins, so the root needs no kernel checkout and no
-# kernel build: the UAPI headers at the kernel's own pin, and nolibc at
-# landiskfuntime.repos' separate nolibc pin. Set either in config.mk to use
-# something else; the build then says it is not using the pinned one.
+# For the smol* builds: the UAPI headers at the kernel's pin and nolibc at
+# the manifest's nolibc pin, both taken from the kernel's repository with git
+# archive (no checkout, no kernel build). Set either in config.mk to use
+# something else; the build says so.
 UAPIDIR      ?= $(O)/uapi/include
 NOLIBCDIR    ?= $(O)/nolibc
 NOLIBCEXTDIR ?= $(SRC)/nolibc-extensions
-# tarwak lays the rootfs out; smolutils' build errors without it. Built in
-# its own tree with meson if it is not there.
+# tarwak lays the root out; built with meson in its own tree if missing.
 TARWAK_DIR   ?= $(SRC)/tarwak
 TARWAK       ?= $(TARWAK_DIR)/build/tarwak
 
 # ------------------------------------------------------------------- kernel
-# One kernel for both boards: the LANDISK is a legacy SH board, so there is no
-# device tree to match to a model, and the CF window and the PCI IDE
-# controller are both in landisk_defconfig.
+# One kernel for both boards: landisk_defconfig has both the CF window and
+# the PCI IDE controller, and there is no device tree.
 #
-# Built from the kernel pin and nothing else: the pinned commit is exported
-# from KERNEL_SRC's repository with git archive into KERNEL_TREE and built out
-# of tree in KERNEL_OUT, so KERNEL_SRC can be an objects-only clone, and
-# whatever its checkout says (another branch, local edits) cannot get in.
-# The zImage is then copied to $(O)/zImage, which is what goes on a card; the
-# tree and the objects can be thrown away, and on a machine short of disk both
-# belong somewhere temporary (config.mk).
+# The pinned commit is exported from KERNEL_SRC's repository with git archive
+# into KERNEL_TREE and built out of tree in KERNEL_OUT, so KERNEL_SRC can be
+# an objects-only clone and its checkout does not matter. Only $(O)/zImage is
+# kept; KERNEL_TREE and KERNEL_OUT can be somewhere temporary.
 KDEFCONFIG  ?= landisk_defconfig
 KERNEL_TREE ?= $(abspath $(O))/linux-src
 KERNEL_OUT  ?= $(abspath $(O))/kernel
 ZIMAGE      ?= $(abspath $(O))/zImage
 
-# Of every other architecture and of these subtrees the export takes only the
-# Kconfig, Makefile* and Kbuild files and the syscall tables (*.tbl, which
-# scripts/checksyscalls compares against x86's; fs/hostfs includes
-# arch/um/scripts/Makefile.rules), which
-# the configuration reads even when nothing in them is built (Kconfig follows
-# a `source` inside an `if ARM` all the same; crypto/Kconfig does that for
-# every architecture). They are
-# 800 MB of a 1450 MB tree and landisk_defconfig builds nothing in any of
-# them. If a configuration ever does, the build stops on a missing source
-# file; it cannot quietly build something different.
+# Of every other architecture and of these subtrees the export takes only
+# Kconfig, Makefile* and Kbuild files and syscall tables (*.tbl), which the
+# configuration reads even when nothing in them is built (scripts/
+# checksyscalls reads x86's table, fs/hostfs includes arch/um's
+# Makefile.rules). That leaves out about 800 MB of a 1450 MB tree. A
+# configuration that builds anything in them stops on a missing source file.
 KERNEL_STUB_DIRS ?= Documentation drivers/gpu drivers/media drivers/accel \
 	drivers/infiniband drivers/iio drivers/staging sound/soc sound/pci \
 	tools/perf tools/testing
 
-# The version a kernel reports, uname -r: 7.3.0-g<12 digits of the pin>, as a
-# kernel built in a git checkout says. An exported tree has no git for
-# setlocalversion to ask, so it is given here.
+# uname -r as a git checkout would give it, <version>-g<12 digits of the pin>;
+# an exported tree has no git for setlocalversion.
 KERNEL_LOCALVERSION ?= -g$(shell $(REPOS) version linux | cut -c1-12)
 
 KERNEL_MAKE = $(MAKE) -C $(KERNEL_TREE) ARCH=sh O=$(KERNEL_OUT) \
 	CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=$(KERNEL_LOCALVERSION)
 
 # ------------------------------------------------------------------- U-Boot
-# Per board, because the two differ in where the disk is: the defconfigs carry
-# the ATA window (base, stride, register offsets) and the USL-5P's devicetree
-# with the CF node in it. Out of tree, one directory per board.
+# Per board, out of tree: the defconfigs differ in the ATA window and the
+# USL-5P's devicetree has the CF node.
 UBOOT_DEFCONFIG_hdl   ?= landisk_defconfig
 UBOOT_DEFCONFIG_usl5p ?= landisk_usl5p_defconfig
 
@@ -186,26 +158,18 @@ UBOOT_IMG   = $(O)/uboot-$(1)/u-boot.img
 UBOOT_SPL   = $(O)/uboot-$(1)/spl/u-boot-spl.bin
 
 # ------------------------------------------------------------------- smolutils
-# The root, as an erofs the kernel takes as a classic initrd: it is unpacked
-# into /dev/ram0 and that is the root, so no disk partition has to exist for a
-# box to boot to a shell. Which is what makes one image enough per board.
+# The root is an erofs: on the USL-5P written raw to a partition, on the HDL
+# loaded as a classic initrd into /dev/ram0.
 SMOL_CPU ?= sh4
 SMOLUTILS_TAR = $(SMOLUTILS_DIR)/sh-$(SMOL_CPU).tar
 
-# What mkfs.erofs is told, kept the same as smolutils' own EROFS_CMD so that a
-# root built here is the one that tree would have built.
+# The same as smolutils' own EROFS_CMD.
 EROFS_OPTS ?= -E force-inode-compact,all-fragments,dedupe -zlz4hc
 
-# More programs for the root, as <path on the root>=<file here>. The root is
-# read only and there is no package manager, so this is the only way anything
-# gets onto a box: a bridge for the USB serial converters it hosts, a driver's
-# firmware, a program being worked on. Everything under /bin or /sbin is
-# installed executable, anything else read only.
-#
-# It goes in by appending to the tar smolutils' own build produces - tarwak
-# has already put the ownership and the capabilities in there - rather than by
-# unpacking and rebuilding the tree, which would need a privileged build to
-# keep either.
+# More files for the root, as <path on the root>=<file here>. Files under
+# /bin or /sbin are installed executable, anything else read only. They are
+# appended to smolutils' tar, so the ownership and capabilities tarwak put in
+# it survive an unprivileged build.
 ROOT_EXTRA ?=
 
 ROOT_EXTRA_SRCS = $(foreach p,$(ROOT_EXTRA),$(word 2,$(subst =, ,$(p))))
@@ -216,38 +180,25 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 	TARWAK=$(abspath $(TARWAK))
 
 # ---------------------------------------------------------------- smolwebui
-# A web interface for the box, and the bus it talks over. smolbus_broker
-# carries the messages, smolwebui_server serves the page and talks HTTP to a
-# browser, and any program that wants a page registers its widgets with the
-# broker - which on this box means whatever ends up driving the USB serial
-# converters it hosts.
-#
-# Both come from checkouts under SRC and go into the root as the tarwak
-# tarballs their own builds produce, so the paths and modes are theirs rather
-# than something guessed here. Set SMOLWEBUI_DIR empty for a card without it.
+# The box's web interface and the bus under it: smolbus_broker carries the
+# messages, smolwebui_server serves the page, and programs register their
+# widgets with the broker. Both go into the root as the tarwak tarballs their
+# own builds produce. Set SMOLWEBUI_DIR empty for a card without them.
 SMOLWEBUI_DIR ?= $(SRC)/smolwebui
 SMOLBUS_DIR   ?= $(SRC)/smolbus
 
-# smolmqtt: the MQTT client and the little bridges over it. bridged and
-# serial2mqtt are why this is not optional on the USL-5P - a USL-5P hosts the
-# serial consoles of the bench's boards that have no network of their own, on
-# USB converters, and relays them to the broker, so a root without it leaves
-# those with no console at all. mqttfile is how files reach any of them.
-#
-# Learned the hard way: a root built from smolutils alone boots perfectly and
-# takes the rest of the bench off the air.
-#
-# It is no longer separable from SMOLWEBUI_DIR either: smolwebui_console, which
-# puts those same consoles on the web page, is built against smolmqtt.
+# smolmqtt: the MQTT client and the bridges over it - bridged and serial2mqtt,
+# which carry the serial consoles of USB-serial adapters plugged into a
+# USL-5P, beacon and file2mqtt. smolwebui is built against it too
+# (smolwebui_console).
 SMOLMQTT_DIR  ?= $(SRC)/smolmqtt
 
-# nanopb, for smolmqtt's bridged (the serial bridge provider) and bridgectl:
-# their messages are protobuf. Only its C runtime is compiled in; the
-# generated bridge.pb.[ch] are committed in smolmqtt, so no protoc here.
+# nanopb's runtime, for bridged's protobuf messages. The generated code is
+# committed in smolmqtt, so no protoc is needed.
 NANOPB_DIR    ?= $(SRC)/nanopb
 
-# How every smol* project here is built: one arch, one toolchain, and paths to
-# the siblings. NOPIE because upstream nolibc cannot self-relocate yet.
+# How every smol* project is built. NOPIE because nolibc cannot
+# self-relocate.
 SMOL_MAKE = $(MAKE) SMOL_ARCH=$(SMOL_CPU) NOPIE=1 \
 	CROSS_COMPILE=$(CROSS_COMPILE) UAPIDIR=$(abspath $(UAPIDIR)) \
 	NOLIBCDIR=$(abspath $(NOLIBCDIR)) \
@@ -270,9 +221,8 @@ smolwebui: check nolibc uapi
 		echo "messages between the server and the programs with pages."; \
 		exit 1; }
 	@[ -d "$(SMOLMQTT_DIR)" ] || { \
-		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); smolwebui_console"; \
-		echo "is built against it, so smolwebui needs it even on a card"; \
-		echo "that would otherwise do without MQTT."; exit 1; }
+		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); smolwebui is"; \
+		echo "built against it."; exit 1; }
 	$(SMOL_MAKE) -C $(SMOLBUS_DIR) smolbus.$(SMOL_CPU).tar
 	$(SMOL_MAKE) -C $(SMOLWEBUI_DIR) \
 		SMOLBUSDIR=$(abspath $(SMOLBUS_DIR)) \
@@ -282,15 +232,13 @@ smolwebui: check nolibc uapi
 .PHONY: smolmqtt
 smolmqtt: check nolibc uapi
 	@[ -d "$(SMOLMQTT_DIR)" ] || { \
-		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); serial2mqtt is in"; \
-		echo "it, and the USL-5P carries the other boards' consoles."; \
-		echo "set SMOLMQTT_DIR empty for a card without it."; exit 1; }
+		echo "no smolmqtt checkout at $(SMOLMQTT_DIR); set SMOLMQTT_DIR"; \
+		echo "empty for a card without it."; exit 1; }
 	$(SMOL_MAKE) -C $(SMOLMQTT_DIR) smolmqtt.$(SMOL_CPU).tar
 
-# A copy of each tarball, for the same reason the root's own copy exists: both
-# targets are phony and re-tar every time, and a tar records an mtime per
-# member, so depending on them directly would rebuild the root and both images
-# on every run. Restage only when a binary is actually newer.
+# A copy of each tarball, refreshed only when a binary is newer: the targets
+# are phony and re-tar every run, and a tar records mtimes, so depending on
+# them directly would rebuild the root every time.
 define smol_tar_rule
 $(O)/$(1).$(SMOL_CPU).tar: $(3) | $(O)
 	@if [ ! -f $$@ ] || [ -n "$$$$(find $(2) -maxdepth 1 \
@@ -304,13 +252,11 @@ $(eval $(call smol_tar_rule,smolwebui,$(SMOLWEBUI_DIR),smolwebui))
 $(eval $(call smol_tar_rule,smolmqtt,$(SMOLMQTT_DIR),smolmqtt))
 
 # ------------------------------------------------------------------- layout
-# What the partition table says, per board, as --part <type>,<size>[,<source>]
-# in table order. Partition 1 is the one the SPL reads u-boot.img out of and
-# U-Boot loads the kernel from, so it is also where BOOT_FILES go.
+# The partition table per board, as --part <type>,<size>[,<source>] in table
+# order. Partition 1 holds u-boot.img and the BOOT_FILES.
 #
-# The HDL's image is the front of a hard disk and says nothing about the rest
-# of it: one ext4 partition, and the image ends with it. Root and data
-# partitions go behind it afterwards with fdisk.
+# The HDL's image is the front of a disk: one ext4 partition. Root and data
+# partitions go behind it with fdisk.
 PART_MB_hdl   ?= 64
 PARTS_hdl     ?= ext4,$(PART_MB_hdl)M
 BOOT_FILES_hdl = u-boot.env=$(BOXO)/u-boot-hdl.env \
@@ -319,20 +265,15 @@ BOOT_FILES_hdl = u-boot.env=$(BOXO)/u-boot-hdl.env \
 BOOT_DEPS_hdl  = $(BOXO)/initrd.gz
 CARD_ARGS_hdl ?=
 
-# The USL-5P's image ends with its last partition, about 34 MB, so the same
-# image fits any card a USL-5P has: the stock 64 MB one and the 254 MB one in
-# the second box alike. Writing it leaves the rest of the card as it was,
-# which nothing reads. CARD_SECTORS_usl5p pads the image to a whole card
-# (`blockdev --getsz /dev/sdX`) for anybody who wants the tail zeroed too; it
-# is not a property of the build and no box file sets it.
+# The USL-5P's image ends with its last partition, about 34 MB, so it fits
+# any card. CARD_SECTORS_usl5p (`blockdev --getsz /dev/sdX`) pads it to the
+# whole card for anyone who wants the rest zeroed.
 #
-# Its layout is A/B: a FAT partition with U-Boot, its environment and the
-# kernel on it - FAT because anything can write one, including the SPL, which
-# is smaller for reading FAT than ext4 - and then two root partitions, each
-# holding a read-only erofs image written to the partition raw. An update is
-# written into whichever one is not running, and ${rootdev} in u-boot.env says
-# which that is. The rest of the card is left unallocated: it is the owner's,
-# and a partition table that claims it would have to be rewritten to use it.
+# Layout is A/B: a FAT partition with U-Boot, its environment and the kernel
+# (FAT because anything can write it, and the SPL's FAT reader is smaller
+# than its ext4 one), then two partitions each holding the erofs root, raw.
+# An update goes into the one not running and ${rootdev} in u-boot.env picks
+# which boots. The rest of the card is left unallocated.
 CARD_SECTORS_usl5p ?=
 FAT_MB_usl5p       ?= 16
 ROOT_MB_usl5p      ?= 8
@@ -344,21 +285,15 @@ BOOT_FILES_usl5p    = u-boot.env=$(BOXO)/u-boot-usl5p.env \
 BOOT_DEPS_usl5p     = $(BOXO)/rootfs.erofs
 CARD_ARGS_usl5p    ?= $(if $(CARD_SECTORS_usl5p),--card-sectors $(CARD_SECTORS_usl5p))
 
-# Partition 1 may not start below LBA 128 - that is inside the sectors the
-# SPL's boot stub reads. 2048 is the modern default and leaves room to spare.
+# Partition 1 may not start below LBA 128, inside the sectors the SPL's boot
+# stub reads.
 PART_START ?= 2048
 
 # ------------------------------------------------- what the environment says
-# U-Boot reads /u-boot.env off the boot partition at every start, so these are
-# per card rather than compiled in. root= only matters for a box booted off a
-# disk partition - the images here boot the initrd and never use it - but it is
-# what the built-in `bootz` path would use, so each board gets the one that
-# matches how its disk is laid out.
-# The HDL's root is a partition somebody adds behind the boot one; the
-# USL-5P's is partition 2 or 3, each a read-only erofs written to the
-# partition raw. Switching a USL-5P to its other root is one line in
-# /u-boot.env on the card, or `setenv rootdev /dev/sda3; saveenv`-less
-# editing of that file from the running system.
+# U-Boot imports /u-boot.env from the boot partition at every start, so these
+# are per card. On the USL-5P rootdev is partition 2 or 3; switching root is
+# that one line. On the HDL, which boots the initrd, it is only used if a
+# root partition is added behind the boot one.
 ROOTDEV_hdl   ?= /dev/sda3
 ROOTDEV_usl5p ?= /dev/sda2
 ROOTARGS_hdl   ?= rw
@@ -374,31 +309,25 @@ ENV_NOTE_usl5p ?= rootdev picks which of this card's two erofs root \
 HOSTNAME_hdl   ?= landisk
 HOSTNAME_usl5p ?= usl5p
 
-# A board of which there is more than one on the bench names itself instead:
-# <prefix>-<the last three bytes of its MAC>, e.g. usl5p-650d8d, so one image
-# serves every USL-5P and no two of them share a beacon. The MAC is the
-# RTL8139's, from the EEPROM I-O DATA programmed (the SoC has no unique ID and
-# the stock firmware keeps no serial number; the MAC is what it shows too).
+# With HOSTNAME_MAC_<board> set, a box names itself <prefix>-<last three
+# bytes of its MAC>, e.g. usl5p-650d8d, so one image serves every box. The
+# MAC is the RTL8139's EEPROM; the SoC has no unique ID.
 #
-# U-Boot works it out at boot. It does not expand a variable inside another
-# variable's value, so the environment carries @HOST@ wherever the name goes
-# and setargs replaces it, with setexpr, before composing the command line.
-# Empty for a fixed name from HOSTNAME_<board>.
+# U-Boot does not expand a variable inside another's value, so the
+# environment carries @HOST@ and setargs replaces it with setexpr before
+# composing the command line. Empty for a fixed HOSTNAME_<board>.
 HOSTNAME_MAC_hdl   ?=
 HOSTNAME_MAC_usl5p ?= usl5p
 host_of     = $(if $(HOSTNAME_MAC_$(1)),@HOST@,$(HOSTNAME_$(1)))
 host_longest = $(if $(HOSTNAME_MAC_$(1)),$(HOSTNAME_MAC_$(1))-000000,$(HOSTNAME_$(1)))
 
-# The console both the ROM and U-Boot use. 9600 is not a choice: it is what the
-# ROM talks at, and the kernel inherits it so that one terminal sees the whole
-# boot.
+# The ROM's console speed; U-Boot and the kernel use the same.
 CONSOLE ?= ttySC1,9600
 CONSOLE_DEV = /dev/$(firstword $(subst $(comma), ,$(CONSOLE)))
 comma = ,
 
-# smolinit arguments, after the "--" the kernel command line needs. securetty
-# makes the serial console a secure one, which is what gets you a root shell on
-# a box with no other way in; drop it for anything that is not a bench.
+# smolinit's arguments, after "--" on the kernel command line. securetty
+# makes `su` on the serial console need no code.
 RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
 	  smolinit.dhcpif=eth0 \
 	  $(if $(SECURETTY),smolinit.securetty=$(CONSOLE_DEV)) \
@@ -407,59 +336,30 @@ RDARGS ?= smolinit.getty=$(CONSOLE_DEV) smolinit.hostname=$(1) \
 	  $(if $(SMOLWEBUI_DIR),$(WEBUI_MINIONS)) \
 	  $(foreach m,$(MINIONS),smolinit.minion=$(m))
 
-# A login over the network, which is how you get in when the serial console is
-# busy carrying somebody else's. Every other box on this bench runs one.
-#
-# It goes with SECURETTY, and the two are worth setting together: with a
-# secure tty, telnetd prints a one-off code there and admits nobody without
-# it, which is right in front of the board and useless when the only thing
-# reading that console is a one-way bridge. Both cost command line characters,
-# which on a board that is already carrying somebody else's consoles is the
-# thing in short supply - see CMDLINE_MAX.
+# telnetd. With SECURETTY, a root login over telnet asks for a one-off code
+# printed on the secure console. Both cost command line characters; see
+# CMDLINE_MAX.
 TELNETD   ?= y
 SECURETTY ?= y
 
-# Anything else this particular board should start at boot, one entry per
-# program, as smold wants it: the program then its arguments with commas where
-# the spaces would be, since u-boot.env cannot carry quotes.
+# More programs smold starts at boot, one entry each: the program then its
+# arguments, with commas for spaces (u-boot.env cannot carry quotes).
+# boxes/usl5p.mk starts bridged here.
 #
-# This is where the USL-5P's real job goes: boxes/usl5p.mk starts bridged,
-# smolmqtt's serial bridge provider, which brings up a serial2mqtt on any of
-# the box's USB-serial adapters when a client asks. The bridges used to be
-# minions here, one serial2mqtt each on a fixed /dev/ttyUSBn, which broke
-# whenever the converters enumerated in a different order and filled smold's
-# minion slots.
-#
-# Not defaulted here: the broker address is not this repository's business.
-#
-# smold keeps eight minion slots and allows sixteen arguments each, and
-# telnetd, the beacon and the three web interface ones are five of the eight
-# before this list is read. A ninth is refused with "Too many minions" on the
-# console, which at 9600 baud goes past in the boot.
+# smold has eight minion slots of sixteen arguments; telnetd, the beacon and
+# the three web interface programs take five. A ninth is refused with "Too
+# many minions" on the console.
 MINIONS ?=
 
-# The web interface, started at boot when SMOLWEBUI_DIR put it in the root.
-# Having the binaries there is not enough - smold starts nothing it was not
-# told to - so without these the server is on the card and never runs, which
-# is exactly how it looked for a while.
-#
-# In this order, and it matters: the broker has to be listening before the two
-# that talk to it. They tolerate it not being up yet, but only since smolbus
-# `intern-registry-race-20261025` and smolwebui `intern-sysinfo-brokerwait-20261025`
-# - before those, losing that race cost the whole boot in silence.
+# The web interface's programs, started at boot when SMOLWEBUI_DIR is set.
+# The broker first; the other two wait for it.
 WEBUI_MINIONS ?= smolinit.minion=/bin/smolbus_broker \
 		 smolinit.minion=/bin/smolwebui_server \
 		 smolinit.minion=/bin/smolwebui_sysinfo
 
-# smolmqtt's beacon says "I am here" on MQTT once a minute, under
-# <BEACON_TOPIC>/<hostname>. Set BEACON_BROKER to start it at boot. The
-# arguments are comma separated because u-boot.env can't carry quotes.
-#
-# BEACON_TOPIC defaults to <hostname>/beacon, which is what the rest of this
-# bench looks like: usl5p/beacon beside usl5p/serial. It is published to
-# verbatim - smolmqtt's beacon stopped appending the host's name once it was
-# clear that a family name like "landisk" put one board's beacon inside
-# another's tree, and the name is in the document anyway.
+# smolmqtt's beacon publishes a small retained JSON document about the box
+# once a minute. Set BEACON_BROKER to start it at boot. BEACON_TOPIC defaults
+# to <hostname>/beacon.
 BEACON_BROKER ?=
 BEACON_TOPIC  ?=
 
@@ -483,9 +383,8 @@ cards: $(if $(BOX),$(BOXO)/$(BOX_BOARD).img,$(foreach b,$(BOARDS),$(BOXO)/$(b).i
 hdl:   $(BOXO)/hdl.img
 usl5p: $(BOXO)/usl5p.img
 
-# Everything, in the order the pieces need. Recursive rather than a list of
-# prerequisites so that -j does not start a kernel build and a U-Boot build in
-# the same tree at the same time.
+# Kernel, both U-Boots, then the images; recursive so that -j does not run
+# them at once.
 world:
 	$(MAKE) kernel
 	$(MAKE) uboot
@@ -541,26 +440,22 @@ toolchain-verify:
 
 # ------------------------------------------------------------------- sources
 # landiskfuntime.repos says what every image is built from; tools/repos.py
-# reads it. See the top of that file for what a pin is and when to move one.
+# reads it.
 #
-# REPOS_BASE replaces ssh://gitolite3@192.168.3.2 at the front of every URL in it.
-# LINUX_REFERENCE is an existing linux repository to borrow objects from, so
-# the clone is not gigabytes. LINUX_CHECKOUT=no clones the kernel's objects
-# without checking a tree out, which is all the root needs (nolibc and the
-# UAPI headers come out by git archive); `make kernel` needs the checkout,
-# and LINUX_CHECKOUT=yes makes one. Left empty, a new clone gets a tree and
-# an objects-only one stays objects-only.
+# REPOS_BASE takes every entry from <base>/<name>.git instead of its url.
+# LINUX_REFERENCE is an existing linux repository to borrow objects from.
+# LINUX_CHECKOUT=no clones the kernel without checking a tree out, which is
+# all the build needs (everything comes out by git archive); =yes checks one
+# out. Left empty, a new clone gets a tree and an objects-only one stays so.
 REPOS_BASE      ?=
 LINUX_REFERENCE ?=
 LINUX_CHECKOUT  ?=
 REPOS = python3 -I tools/repos.py $(if $(REPOS_BASE),--base $(REPOS_BASE))
 
-# Only ever touches trees under SRC, and only the ones the build will use: a
-# tree config.mk points somewhere else is somebody's, checked by `make pins`
-# but never moved, and is not cloned here either.
-# IMPORT_SHALLOW=yes fetches each pinned commit without its history: for CI,
-# where the kernel's history would be most of the time and all of the disk.
-# Not into clones you work in (it cuts their history off at the pin).
+# Only touches trees under SRC that the build uses; a tree config.mk points
+# elsewhere is checked by `make pins` but never moved.
+# IMPORT_SHALLOW=yes fetches each pinned commit without its history (for CI).
+# Not for clones you work in: it cuts their history off at the pin.
 IMPORT_SHALLOW ?=
 
 import:
@@ -589,8 +484,7 @@ update:
 lock:
 	$(Q)$(REPOS) lock $(TREES)
 
-# Which locked commits a rebuild from public repositories alone would find:
-# the goal is all of them. Asks GitHub, read-only.
+# Which locked commits are on the public repositories (asks GitHub).
 public:
 	$(Q)$(REPOS) public
 
@@ -602,11 +496,10 @@ TREES = u-boot=$(UBOOT_SRC) linux=$(KERNEL_SRC) smolutils=$(SMOLUTILS_DIR) \
 	nanopb=$(if $(SMOLMQTT_DIR),$(NANOPB_DIR)) \
 	nolibc-extensions=$(NOLIBCEXTDIR) tarwak=$(TARWAK_DIR)
 
-# Every tree the build uses against its pin. A tree on the wrong commit, or
-# with uncommitted changes, stops the build; PINS=warn lets it go on. A tree
-# set empty in config.mk (SMOLWEBUI_DIR, SMOLMQTT_DIR) is not built and not
-# checked. For the kernel only the commits are checked here, since the root
-# needs nothing else of it; `make kernel` checks the tree.
+# Every tree the build uses against its pin. A tree on the wrong commit or
+# with uncommitted changes stops the build; PINS=warn lets it go on. A tree
+# set empty in config.mk is not built and not checked. For the kernel only
+# the commits are checked, since only git archive reads it.
 PINS ?= strict
 pins:
 	$(Q)$(REPOS) pins $(if $(filter warn,$(PINS)),--warn) \
@@ -625,9 +518,7 @@ nolibc: | $(O)
 		$(REPOS) nolibc --git $(KERNEL_SRC) --out $(NOLIBC_OUT); \
 	fi
 
-# headers_install needs the kernel's build machinery but none of its sources
-# outside these paths: 74 MB out of the archive, against gigabytes for a
-# checkout, and no compiler run.
+# All headers_install needs of the kernel's tree.
 UAPI_PATHS = Makefile Kbuild Kconfig scripts include arch/sh usr \
 	tools/include tools/arch/sh
 
@@ -649,8 +540,7 @@ uapi: | $(O)
 	rm -rf $(O)/uapi-src $(O)/uapi-build && \
 	echo "  uapi:    $(UAPI_OUT) from linux $$(echo $$pin | cut -c1-12)"
 
-# Built in its own tree, as its README says; only when TARWAK is the binary
-# that build makes, since a TARWAK set to something else is not ours to build.
+# Built in its own tree; only when TARWAK is that build's binary.
 $(TARWAK_DIR)/build/tarwak:
 	$(Q)[ -d $(TARWAK_DIR)/build ] || meson setup $(TARWAK_DIR)/build $(TARWAK_DIR) >/dev/null
 	$(Q)meson compile -C $(TARWAK_DIR)/build >/dev/null
@@ -680,14 +570,11 @@ kernel: check
 	@echo "  kernel:  $(ZIMAGE), $$(stat -c %s $(ZIMAGE)) bytes, $$(cat $(ZIMAGE).release)"
 
 # ------------------------------------------------------------------- U-Boot
-# Phony on purpose: the only way to know whether U-Boot needs rebuilding is to
-# ask its own make, which is cheap when nothing changed. The image rules below
-# depend on the files it leaves behind, not on this.
+# Phony: U-Boot's own make knows whether it needs rebuilding. The image rules
+# depend on the files it leaves behind.
 uboot: $(addprefix uboot-,$(BOARDS))
 
-# An explicit rule per board rather than a uboot-% pattern: make does not
-# apply pattern rules to phony targets, so a pattern here would silently
-# decide there was nothing to be done.
+# A rule per board: make does not apply pattern rules to phony targets.
 define uboot_rule
 .PHONY: uboot-$(1)
 uboot-$(1): check
@@ -695,9 +582,8 @@ uboot-$(1): check
 		CROSS_COMPILE=$$(CROSS_COMPILE) $$(UBOOT_DEFCONFIG_$(1))
 	$$(MAKE) -C $$(UBOOT_SRC) O=$$(call uboot_out,$(1)) \
 		CROSS_COMPILE=$$(CROSS_COMPILE) -j$$(J)
-	@# The SPL is the one piece of this that cannot be checked on the board:
-	@# sector 0 of it is what the ROM jumps to, and without the stub's
-	@# signature there the ROM loads it and returns to its own prompt.
+	@# Sector 0 of the SPL is what the ROM jumps to; without the stub's
+	@# signature the ROM returns to its own prompt.
 	@dd if=$$(call uboot_out,$(1))/spl/u-boot-spl.bin bs=512 count=1 \
 		status=none | tail -c 2 | od -An -tx1 | grep -q '55 aa' || { \
 		echo "ERROR: $(1)'s u-boot-spl.bin has no 0x55aa at the end of"; \
@@ -715,15 +601,9 @@ smolutils: check nolibc uapi $(TARWAK)
 		echo "set TARWAK in config.mk"; exit 1; }
 	$(SMOLUTILS_MAKE) sh-$(SMOL_CPU).tar
 
-# And a copy of it, which is the point of the rule.
-#
-# smolutils' tar target is phony: it re-runs tarwak whether or not anything
-# changed, and a tar records an mtime per member, so two archives of identical
-# files differ in the first header. Depending on it directly would rebuild the
-# root and both card images on every run - seventy megabytes for no change.
-# What does not move unless something was actually recompiled is the binaries,
-# which is what this asks about. The sub-make still runs every time, because it
-# is the only thing that knows when one of them needs rebuilding.
+# A copy of smolutils' tar, refreshed only when a binary or its layout is
+# newer: its tar target is phony and a tar records mtimes, so depending on it
+# directly would rebuild the root every run.
 $(O)/rootfs.tar: smolutils | $(O)
 	@if [ ! -f $@ ] || [ -n "$$(find $(SMOLUTILS_DIR) -maxdepth 1 \
 		\( -name '*.$(SMOL_CPU).elf' -o -name 'rootfs.tarwak.json' \) \
@@ -732,24 +612,13 @@ $(O)/rootfs.tar: smolutils | $(O)
 		cp $(SMOLUTILS_TAR) $@; \
 	fi
 
-# What the root was built from, written into the root as a text file: the
-# commit of every component and the sha256 of every file. Without it a box
-# cannot be asked what it is running - these roots have no package manager
-# and no /etc - and the only way to find out is to rebuild candidate trees
-# and compare binary hashes, which is a morning's work. See tools/stamp.py.
-#
-# Set empty for a root without it.
+# A text file in the root saying what it was built from: the commit of every
+# component and the sha256 of every file (tools/stamp.py). Empty for none.
 STAMP ?= /etc/version
 
-# The components it records: a name and the checkout it was built from; an
-# empty directory drops out.
-#
-# Only what is actually IN the root. The kernel and U-Boot live on the boot
-# partition and are not rebuilt by every run that rebuilds a root, so naming
-# whatever branch their checkouts happen to be on would be a claim about the
-# card that is not true. Both say what they are at runtime anyway:
-# /proc/version carries the kernel's git describe and U-Boot prints its own
-# version at every start.
+# The components it records, name=checkout; an empty directory drops out.
+# Only what is in the root: the kernel and U-Boot report their own versions
+# (/proc/version, U-Boot's banner).
 STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 		   smolbus=$(abspath $(SMOLBUS_DIR)) \
 		   smolwebui=$(abspath $(SMOLWEBUI_DIR)) \
@@ -760,15 +629,12 @@ STAMP_COMPONENTS = smolutils=$(abspath $(SMOLUTILS_DIR)) \
 		   tarwak=$(abspath $(TARWAK_DIR)) \
 		   landiskfuntime=$(CURDIR)
 
-# The root itself: smolutils' tar with ROOT_EXTRA appended, made into an erofs.
-# tar --append rather than unpack-and-rebuild so that what tarwak recorded -
-# ownership, modes, the security.capability xattr ping needs - survives a build
-# by an ordinary user. -P because the members are absolute ("/bin/ls").
-# The root records this repository's commit in /etc/version, and a commit
-# changes no file make looks at, so a root built before it would go on saying
-# what it was built from before. .lft-state holds the commit (and whether the
-# tree had changes) and is rewritten only when that differs, which is what the
-# root depends on.
+# The root: smolutils' tar with the component tarballs, the stamp and
+# ROOT_EXTRA appended, made into an erofs. Appending keeps what tarwak
+# recorded (ownership, modes, file capabilities) without a privileged build;
+# -P because the members are absolute.
+# .lft-state holds this repository's commit, rewritten only when it changes,
+# so a new commit rebuilds the root and its /etc/version.
 LFT_STATE := $(shell git rev-parse HEAD 2>/dev/null)$(if $(shell git status --porcelain --untracked-files=no 2>/dev/null),-modified)
 $(BOXO)/.lft-state: FORCE | $(BOXO)
 	$(Q)[ "$$(cat $@ 2>/dev/null)" = "$(LFT_STATE)" ] || echo "$(LFT_STATE)" > $@
@@ -788,16 +654,11 @@ $(BOXO)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 		echo "  root:    /$${dest#/} from $$src"; \
 	done
 	$(Q)cp $(O)/rootfs.tar $@.tar
-	@# Other projects' tarballs go in whole: tarwak has already laid them
-	@# out, so concatenating is both less work and less to get wrong than
-	@# unpacking and restaging them.
 	$(Q)for t in $(ROOT_TARS); do \
 		printf '  root:    + %s\n' $$t; \
 		tar -APf $(abspath $@).tar $$t || exit 1; \
 	done
-	@# After the component tarballs and before the extras, so that it can
-	@# hash everything the components put in and still be one of the files
-	@# in the root itself.
+	@# After the component tarballs, so it hashes everything they put in.
 	$(Q)if [ -n "$(strip $(STAMP))" ]; then \
 		mkdir -p $(BOXO)/rootstage/$$(dirname $(STAMP) | sed 's|^/||') && \
 		python3 -I tools/stamp.py --out $(BOXO)/rootstage/$(patsubst /%,%,$(STAMP)) \
@@ -810,12 +671,9 @@ $(BOXO)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 		tar -P --append -f $(abspath $@).tar -C $(BOXO)/rootstage \
 			--owner=root --group=root --transform 's|^|/|' -T -; \
 	fi
-	@# mkfs.erofs makes up a random filesystem UUID, which was the only
-	@# thing that made two builds of the same root differ. This one is a
-	@# hash of the root itself: built once with a placeholder, and the hash
-	@# of that image is the UUID. Not a hash of the tar, which carries the
-	@# time tarwak ran; the image does not, as mkfs.erofs gives every file
-	@# SOURCE_DATE_EPOCH.
+	@# mkfs.erofs would pick a random UUID. Build once with a placeholder
+	@# and use the hash of that image (not of the tar, which carries
+	@# tarwak's run time).
 	$(Q)mkfs.erofs $(EROFS_OPTS) -U 00000000-0000-0000-0000-000000000000 \
 		--tar $@ $@.tar >/dev/null && \
 	uuid=$$(sha256sum < $@ | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/\1-\2-\3-\4-\5/') && \
@@ -823,29 +681,19 @@ $(BOXO)/rootfs.erofs: $(O)/rootfs.tar $(ROOT_TARS) $(ROOT_EXTRA_SRCS) \
 	$(Q)rm -f $@.tar
 	@echo "  root:    $@, $$(stat -c %s $@) bytes"
 
-# The HDL boots this as a classic initrd instead, unpacked into /dev/ram0.
+# The HDL boots the root as a classic initrd.
 $(BOXO)/initrd.gz: $(BOXO)/rootfs.erofs
 	$(Q)gzip -9c $< > $@
 	@echo "  initrd:  $@, $$(stat -c %s $@) bytes"
 
 # ------------------------------------------------------------ environment
-# One file per board. Comments and all: it is read by a person as often as by
-# U-Boot, and a card whose environment explains itself is a card somebody else
-# can change.
-# The kernel command line has a hard ceiling and nothing tells you when you
-# cross it: sh's COMMAND_LINE_SIZE is 512, setup.c strscpy()s into a buffer
-# that size, and what does not fit is simply gone. The symptom is a minion
-# whose arguments were cut in half - it fails with a usage message into
-# /run/smol/dungeon/<name>/err and smold, seeing it die inside a second, gives
-# up on it. Paid for once on the USL-5P, with the T-SH7706LSR's console bridge
-# as the casualty.
+# One file per board, with comments for whoever edits it on the card.
 #
-# U-Boot composes bootargs from rootdev, rootargs and rdargs, so this is the
-# length to check.
-#
-# 2048 because the pinned kernel has "sh: raise COMMAND_LINE_SIZE to 2048"
-# (on linux.git intern-landisk-20261222). Move the kernel pin to a tree
-# without it and this has to go back to 512.
+# The kernel silently truncates a command line longer than COMMAND_LINE_SIZE;
+# the minion at the end loses its arguments and smold gives up on it. U-Boot
+# composes bootargs from rootdev, rootargs and rdargs, so that is the length
+# checked here. 2048 because the pinned kernel has "sh: raise
+# COMMAND_LINE_SIZE to 2048"; mainline's is 512.
 CMDLINE_MAX ?= 2048
 
 $(BOXO)/u-boot-%.env: $(CONFIG_MK) | $(BOXO)
@@ -882,11 +730,9 @@ $(BOXO)/u-boot-%.env: $(CONFIG_MK) | $(BOXO)
 	} > $@
 
 # The lines that turn @HOST@ in rdargs into <prefix>-<MAC suffix>. setargs and
-# setrdargs are U-Boot's own (include/configs/landisk.h), redefined to run
-# sethost first; running it twice is harmless, as the second finds no @HOST@.
-# No regex backreferences: "\1" does not survive env import and the shell's
-# quoting (it came out as a literal 1), so the suffix is made by deleting the
-# first three bytes and then the colons.
+# setrdargs are U-Boot's (include/configs/landisk.h), redefined to run sethost
+# first; a second run finds no @HOST@. No regex backreferences, which do not
+# survive env import: delete the first three bytes, then the colons.
 define env_mac_host
 	  echo "# The hostname is $(1)-<last three bytes of the MAC>: @HOST@ in"; \
 	  echo "# rdargs is replaced at boot, before the command line is made."; \
@@ -895,14 +741,11 @@ define env_mac_host
 	  printf '%s\n' 'setrdargs=run sethost; setenv bootargs console=$${console} panic=10 $${othbootargs} $${rdargs}';
 endef
 
-# make keeps these around rather than deleting them as an intermediate: the
-# environment on a card is a thing to read, and a card whose environment can
-# only be seen by mounting it is a card nobody will look at.
+# Kept, not deleted as intermediates, so the environment can be read.
 .PRECIOUS: $(BOXO)/u-boot-%.env
 
 # ------------------------------------------------------------------- images
-# One rule for both boards: the difference between them is the U-Boot that
-# goes on, how the image is sized, and what the environment says.
+# One rule for both boards.
 .SECONDEXPANSION:
 
 $(BOXO)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
@@ -921,8 +764,7 @@ $(BOXO)/%.img: tools/mkcard.py $(O)/uboot-%/u-boot.img \
 	@echo "  dd if=$@ of=/dev/sdX bs=1M conv=fsync status=progress"
 	@echo "and read 'Using it' in README.md."
 
-# U-Boot's own make leaves these; `make uboot` is what runs it. If they are
-# missing, say so rather than letting make complain about a missing rule.
+# Left by U-Boot's own make; say how to get them rather than "no rule".
 $(O)/uboot-%/u-boot.img $(O)/uboot-%/spl/u-boot-spl.bin:
 	@echo "$@ is not built yet - run 'make uboot-$*' (or 'make world')"
 	@exit 1
@@ -933,21 +775,19 @@ $(ZIMAGE):
 	@exit 1
 
 # ------------------------------------------------------------------ release
-# One box's card, packaged so it can be traced back and built again:
+# A box's card, packaged so it can be traced back and rebuilt:
 #
 #   make release BOX=usl5p
 #
-# writes RELEASE_DIR/<box>-<landiskfuntime commit>/ with the image (gzip -n,
-# so no name or time is stored in it), a MANIFEST of everything that went into
-# it - the exact commit of every component from the lock, the nolibc pin,
-# the kernel's release and hash, U-Boot's hashes, SOURCE_DATE_EPOCH, the
-# compiler and mkfs.erofs - and SHA256SUMS. landiskfuntime itself has to be
-# committed and clean, or the commit in the name would not say what built it;
+# writes RELEASE_DIR/<box>-<landiskfuntime commit>/ with the image (gzip -n),
+# a MANIFEST (every locked commit, the nolibc pin, the kernel's release and
+# hash, U-Boot's hashes, SOURCE_DATE_EPOCH, the compiler, mkfs.erofs, the
+# host) and SHA256SUMS. landiskfuntime has to be committed and clean;
 # RELEASE_DIRTY=1 builds one anyway and says so in the name.
 RELEASE_DIR   ?= $(O)/release
 RELEASE_DIRTY ?=
-# The MANIFEST says which commits a rebuild from public repositories alone
-# would find, asking GitHub; RELEASE_PUBLIC=no for a release made offline.
+# The MANIFEST lists which commits are public (asks GitHub); RELEASE_PUBLIC=no
+# skips that.
 RELEASE_PUBLIC ?= yes
 lft_commit = $(shell git rev-parse --short=12 HEAD)$(if $(shell git status --porcelain --untracked-files=no),-dirty)
 
@@ -982,23 +822,18 @@ release: cards
 	(cd $$d && sha256sum $$img.gz MANIFEST > SHA256SUMS) && \
 	echo "  release: $$d" && cat $$d/MANIFEST
 
-# What the build host is: see BUILD-HOST, which is this on the last host known
-# to build every card.
+# The build host, as recorded in BUILD-HOST.
 host-info:
 	@sh tools/hostinfo.sh
 
 # ------------------------------------------------------------- repro-check
-# Build a box's card twice from clean, in two fresh output directories, and
-# compare them byte for byte: what says the build is reproducible, as against
-# hoping it is. Between the two, the component builds in the trees under SRC
-# are removed (git clean), so the second run compiles everything again rather
-# than finding the first run's binaries; a tree config.mk points elsewhere is
-# somebody's and is left alone, which the check says. The kernel is the one
-# in $(ZIMAGE): building it twice is a check of its own (`make kernel` with
-# two KERNEL_TREE/KERNEL_OUT) and a slow one.
+# Build a box's card twice from clean, in fresh output directories, and
+# compare them byte for byte. The component trees under SRC are cleaned
+# (git clean) before each build; trees elsewhere are left alone, and the
+# check says so. The kernel is $(ZIMAGE), not rebuilt.
 #
-# On a difference it says which part of the card: SPL, a partition, and for
-# the root, which files (from each root's /etc/version).
+# On a difference it says which part of the card, and for the root which
+# files (from each root's /etc/version).
 REPRO_TREES = $(SMOLUTILS_DIR) $(SMOLBUS_DIR) $(SMOLWEBUI_DIR) $(SMOLMQTT_DIR)
 
 repro-check:
@@ -1021,12 +856,10 @@ repro-check:
 	$(Q)python3 -I tools/reprocmp.py $(O)/repro-1/$(BOX) $(O)/repro-2/$(BOX) $(BOX_BOARD)
 
 # --------------------------------------------------------------------- qemu
-# A smoke test for an image without a board: QEMU's r2d is a different machine
-# with the same CPU, and the fake ROM in landisk/qemu-ipl answers the trapa
-# #0x3f services the SPL uses, so ROM -> SPL -> ext4 -> U-Boot proper can be
-# run here. It stops being useful after that: the r2d's IDE registers are
-# nowhere near the LANDISK's, so U-Boot proper finds no disk and the kernel on
-# the image is never loaded.
+# A smoke test without a board: QEMU's r2d has the same CPU, and the fake ROM
+# in tools/qemu-ipl answers the trapa #0x3f services the SPL uses, so ROM ->
+# SPL -> U-Boot runs. The r2d's IDE is not where the LANDISK's is, so U-Boot
+# finds no disk and the kernel is never loaded.
 QEMU        ?= qemu-system-sh4
 # The fake ROM, built from tools/qemu-ipl with the pinned toolchain.
 FAKEIPL_BIN ?= $(O)/qemu-ipl/fakeipl.bin
@@ -1047,8 +880,7 @@ qemu-%: $(BOXO)/%.img $(FAKEIPL_BIN)
 		-serial null -serial mon:stdio -monitor none
 
 # Boot the card under QEMU and check the command line it would boot with,
-# hostname included, for a made-up MAC: tools/qemucheck.py. The board is the
-# box's, or usl5p without a box.
+# hostname included, for a made-up MAC (tools/qemucheck.py).
 QEMU_CHECK_MAC ?= 00:a0:b0:12:34:56
 QBOARD = $(or $(BOX_BOARD),usl5p)
 

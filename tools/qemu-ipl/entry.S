@@ -4,9 +4,9 @@
  * the LANDISK U-Boot SPL boot-sector contract without hardware.
  *
  * Lives in the r2d flash (physical 0, P1 0x80000000), VBR = 0x80000000.
- * Provides the trapa #0x3f BIOS services the real IPL has (see
- * landisk-uboot-research.md section 2.2) and boots sector 0 of the IDE
- * drive at 0x8c200000.
+ * Provides the trapa #0x3f BIOS services the real IPL has (I-O DATA's
+ * loader/sh-ipl-g/021217) and boots sector 0 of the IDE drive at
+ * 0x8c200000.
  */
 	.section .text.entry, "ax"
 	.global	_start

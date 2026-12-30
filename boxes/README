@@ -1,25 +1,19 @@
-One file per IMAGE: `make BOX=<name>` builds that card. Every USL-5P runs the
-one image `usl5p` and names itself after its MAC, so a new box needs no file
-here; a file of its own is for a box that has to differ, and there should be
-as few of those as possible.
+One file per image: `make BOX=<name>` builds that card. Every USL-5P runs
+`usl5p` and names itself after its MAC, so a new box needs no file here.
 
-A box file says what goes on one box - which board it is (BOX_BOARD), what
-it starts at boot, which broker it reports to - and nothing about the
-machine doing the build, which is config.mk's business. It is included after
-config.mk and assigns with `=`, so what it says wins over config.mk and over
-the Makefile's defaults; a variable on the make command line still wins over
-it.
+A box file says what goes on the card - which board (BOX_BOARD), what it
+starts at boot, which broker it reports to - and nothing about the build
+machine, which is config.mk's. It is included after config.mk and assigns
+with `=`, so it wins over config.mk and the Makefile's defaults; a variable
+on the make command line still wins over it.
 
-A board with HOSTNAME_MAC_<board> set names itself <prefix>-<last three
-bytes of its MAC> at boot (its first beacon says which).
-
-    usl5p           every USL-5P (usl5p-650d8d and usl5p-9dc000 run it)
+    usl5p           every USL-5P
 
 What a box file can set (the Makefile has the details beside each default):
 
     BOX_BOARD            hdl or usl5p - required
     HOSTNAME_<board>     a fixed hostname
-    HOSTNAME_MAC_<board> or a prefix, for <prefix>-<MAC suffix>; empty for fixed
+    HOSTNAME_MAC_<board> or a prefix, for <prefix>-<last three MAC bytes>
     BEACON_BROKER        start smolmqtt's beacon, reporting to this broker
     BEACON_TOPIC         default <hostname>/beacon
     MINIONS              what else smold starts at boot (commas for spaces)

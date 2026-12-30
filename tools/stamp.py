@@ -1,28 +1,15 @@
 #!/usr/bin/env python3
 """What a root was built from, written into the root.
 
-Without this a box cannot be asked what it is running. These roots are
-read-only erofs images with no package manager and no /etc, so there is
-nothing on them that says where their binaries came from -- and working it
-out afterwards means rebuilding candidate trees of every component and
-comparing binary hashes until something matches. That was paid for once on
-the USL-5P: four builds to establish that its smolutils was master as of a
-date three weeks earlier.
-
-So: the commit of every component that went in, and the sha256 of every
-file, written to one text file that goes in the root beside them. A box can
-then answer the question itself, and any binary on it can be traced back to
-the tree that built it.
+The roots are read-only erofs images with no package manager, so nothing on
+them says where their binaries came from. This writes the commit of every
+component and the sha256 of every file into one text file in the root.
 
     stamp.py --out <file> --boards "<names>" --tar <root.tar> \\
              --component <name>=<dir> ...
 
-NO BUILD TIMESTAMP, deliberately. A wall clock in here would make the root
-different on every build of the same sources, and byte-for-byte
-reproducibility is what let that USL-5P root be identified at all. What is
-recorded instead is the date of the newest component commit, which says
-much the same thing and is a property of the sources rather than of when
-somebody happened to run make.
+There is no build timestamp, so the same sources give the same root; the
+date of the newest component commit is recorded instead.
 """
 import argparse
 import hashlib
@@ -58,19 +45,13 @@ def component(name, path):
                 "state": "unknown", "date": ""}
 
     branch = git(path, "rev-parse", "--abbrev-ref", "HEAD") or "?"
-    # Changes to tracked files: build output and caches in a tree are not a
-    # change to what it is, and the rest of landiskfuntime counts the same way.
+    # Changes to tracked files only; untracked files are build output.
     dirty = git(path, "status", "--porcelain", "--untracked-files=no")
     date = git(path, "log", "-1", "--format=%cd", "--date=short") or ""
 
     if branch == "HEAD":
-        # A detached worktree, which is how a component is usually checked
-        # out when it is wanted at a published commit rather than at
-        # somebody's branch. Name whatever ref is there, since "(detached)"
-        # tells a reader nothing they can act on.
-        # Full refnames, so that the HEAD aliases can be dropped: the short
-        # name of refs/remotes/origin/HEAD is just "origin", which names
-        # nothing useful and sorts first.
+        # Detached: name a ref that points here, if any. Full refnames, so
+        # the */HEAD aliases can be dropped.
         at = git(path, "for-each-ref", "--points-at", "HEAD",
                  "--format=%(refname)") or ""
         refs = [r for r in at.split("\n") if r and not r.endswith("/HEAD")]
@@ -87,8 +68,6 @@ def component(name, path):
         "name": name,
         "commit": commit,
         "branch": branch,
-        # A dirty tree is the one thing that makes a commit a lie, so it is
-        # recorded rather than quietly ignored.
         "state": "modified" if dirty else "clean",
         "date": date,
     }
@@ -139,13 +118,7 @@ def main():
     with open(a.out, "w") as f:
         f.write("# What this root was built from. Written by "
                 "landiskfuntime's tools/stamp.py.\n")
-        f.write("#\n")
-        f.write("# There is no build timestamp on purpose: this root is the "
-                "same bytes every\n")
-        f.write("# time it is built from the same commits, which is what "
-                "makes an unlabelled\n")
-        f.write("# one identifiable at all. 'sources' below is the newest "
-                "commit date instead.\n")
+        f.write("# No build timestamp: 'sources' is the newest commit date.\n")
         f.write("\n")
         f.write("boards   %s\n" % (a.boards or "unknown"))
         f.write("sources  %s\n" % (newest or "unknown"))
