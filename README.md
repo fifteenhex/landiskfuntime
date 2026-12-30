@@ -54,8 +54,9 @@ until it is; the lock is what makes a branch pin repeatable.
   takes the tarwak tarballs their builds produce, whole: they already have
   the paths and the modes right, so there is nothing to restage. Set
   `SMOLWEBUI_DIR` empty for a card without them.
-* **`src/smolmqtt`** - serial2mqtt and the other bridges, which the USL-5P
-  needs to carry the other boards' consoles.
+* **`src/smolmqtt`** - bridged, serial2mqtt and the other bridges, which
+  the USL-5P needs to carry the other boards' consoles; **`src/nanopb`** is
+  the protobuf runtime bridged's messages need.
 * **`src/smolutils`** - the root filesystem, built here rather than taken as a
   file somebody made earlier, with `src/nolibc-extensions` and `src/tarwak`
   (built with meson the first time). Anything else that should be in the
@@ -79,8 +80,7 @@ make BOX=usl5p uboot-usl5p cards            # the card every USL-5P runs
 
 `boxes/<name>.mk` says what goes on a card: which board it is, what it
 starts at boot, which broker it reports to. Every USL-5P runs the one image
-`boxes/usl5p.mk` and names itself after its MAC; `boxes/usl5p-bridges.mk` is
-the first box as it is today, until it moves to that image.
+`boxes/usl5p.mk` and names itself after its MAC.
 They are committed, so a card can be rebuilt from this repository alone;
 `config.mk` says only where things are on the machine doing the build. Each
 box builds in `$(O)/<box>/`, and what boxes share (kernel, U-Boot, component
@@ -367,11 +367,16 @@ that:
 su
 keeper /bin/smolbus_broker
 keeper /bin/smolwebui_server                       # port 8080
-keeper /bin/serial2mqtt -b 9600 -m ascii /dev/ttyUSB0 <broker> <topic>
 keeper /bin/smolwebui_console <broker> MVME147=<topic>
 ```
 
-That last one puts the consoles this box bridges onto its own web page,
+Serial bridges are not started like this any more: the image runs
+smolmqtt's `bridged`, which reports the box's USB-serial adapters and starts
+a `serial2mqtt` on one when asked (`bridgectl <broker> up <box> usb:3-1
+<topic> <baud> [pace_ms]`; see smolmqtt's README). Nothing is bridged at
+boot, so after a reboot the bridges are asked for again.
+
+The smolwebui_console line puts bridged consoles onto the box's web page,
 with a keyboard: it subscribes to the `<topic>/rx` the bridge beside it
 publishes and sends keystrokes back as `<topic>/tx`, so the page and
 `clank` are looking at the same bytes through the same path and neither

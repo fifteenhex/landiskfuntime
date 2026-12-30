@@ -228,11 +228,11 @@ SMOLUTILS_MAKE = $(MAKE) -C $(SMOLUTILS_DIR) -f Makefile.sh CPU=$(SMOL_CPU) \
 SMOLWEBUI_DIR ?= $(SRC)/smolwebui
 SMOLBUS_DIR   ?= $(SRC)/smolbus
 
-# smolmqtt: the MQTT client and the little bridges over it. serial2mqtt is why
-# this is not optional on the USL-5P - that box hosts the serial consoles of
-# the other boards on the bench (an MVME147 and a T-SH7706LSR, on USB
-# converters) and relays them to the broker, so a root without it leaves those
-# two with no console at all. mqttfile is how files reach any of them.
+# smolmqtt: the MQTT client and the little bridges over it. bridged and
+# serial2mqtt are why this is not optional on the USL-5P - a USL-5P hosts the
+# serial consoles of the bench's boards that have no network of their own, on
+# USB converters, and relays them to the broker, so a root without it leaves
+# those with no console at all. mqttfile is how files reach any of them.
 #
 # Learned the hard way: a root built from smolutils alone boots perfectly and
 # takes the rest of the bench off the air.
@@ -423,22 +423,19 @@ SECURETTY ?= y
 # program, as smold wants it: the program then its arguments with commas where
 # the spaces would be, since u-boot.env cannot carry quotes.
 #
-# This is where the USL-5P's real job goes. It hosts the serial consoles of the
-# boards that have no network of their own - an MVME147 on an FT232R, a
-# T-SH7706LSR on a PL2303 - and bridges them to MQTT with serial2mqtt. Those
-# bridges used to be started by hand into /tmp, so every reboot of this box
-# took the rest of the bench off the air until somebody noticed. As minions
-# they come back by themselves.
+# This is where the USL-5P's real job goes: boxes/usl5p.mk starts bridged,
+# smolmqtt's serial bridge provider, which brings up a serial2mqtt on any of
+# the box's USB-serial adapters when a client asks. The bridges used to be
+# minions here, one serial2mqtt each on a fixed /dev/ttyUSBn, which broke
+# whenever the converters enumerated in a different order and filled smold's
+# minion slots.
 #
-# They are not defaulted here: the device names depend on which converter
-# enumerated first and the broker address is not this repository's business.
-# See config.mk.example.
+# Not defaulted here: the broker address is not this repository's business.
 #
 # smold keeps eight minion slots and allows sixteen arguments each, and
 # telnetd, the beacon and the three web interface ones are five of the eight
-# before this list is read. Two serial2mqtt bridges and a smolwebui_console
-# are the other three, so this box is at the limit. A ninth is refused with
-# "Too many minions" on the console, which at 9600 baud goes past in the boot.
+# before this list is read. A ninth is refused with "Too many minions" on the
+# console, which at 9600 baud goes past in the boot.
 MINIONS ?=
 
 # The web interface, started at boot when SMOLWEBUI_DIR put it in the root.

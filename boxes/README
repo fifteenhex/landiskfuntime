@@ -13,10 +13,7 @@ it.
 A board with HOSTNAME_MAC_<board> set names itself <prefix>-<last three
 bytes of its MAC> at boot (its first beacon says which).
 
-    usl5p           every USL-5P (usl5p-9dc000 runs it)
-    usl5p-bridges   TEMPORARY: the first USL-5P as it is today, hostname
-                    usl5p, with the bench's console bridges; goes when that
-                    box moves to `usl5p`
+    usl5p           every USL-5P (usl5p-650d8d and usl5p-9dc000 run it)
 
 What a box file can set (the Makefile has the details beside each default):
 

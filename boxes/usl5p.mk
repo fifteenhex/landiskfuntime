@@ -1,12 +1,10 @@
 # Every I-O DATA LANDISK USL-5P: one image for all of them. A box names itself
 # usl5p-<last three bytes of its MAC> at boot, so nothing in the image is
-# particular to one box and a new box needs no file here. Web page, beacon
-# and telnet; no console bridges. The image is the same size whatever the
-# card.
+# particular to one box and a new box needs no file here. Web page, beacon,
+# telnet and bridged. The image is the same size whatever the card.
 #
-# Running it: usl5p-9dc000 (the second box, since 2026-12-22). The first box
-# still runs usl5p-bridges until it moves to this image and becomes
-# usl5p-650d8d.
+# Running it: both boxes, usl5p-650d8d (which carries the bench's serial
+# consoles, through bridged) and usl5p-9dc000.
 BOX_BOARD = usl5p
 
 HOSTNAME_MAC_usl5p = usl5p

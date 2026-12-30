@@ -3,7 +3,7 @@
 # release's MANIFEST carries the same for the host that built it.
 #
 # Verified 2026-12-22 at landiskfuntime 2ed4c42 and after: make toolchain,
-# make import, make kernel, and for usl5p and usl5p-9dc000 the card,
+# make import, make kernel, and for each USL-5P box file then present the card,
 # qemu-check and release. If a later host cannot, this is what to recreate
 # (snapshot.debian.org has Debian as it was on that date); the cross
 # compiler is not part of it, being pinned and fetched by `make toolchain`.
